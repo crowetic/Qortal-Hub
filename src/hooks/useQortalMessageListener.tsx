@@ -34,6 +34,10 @@ import {
   isQAppFileSaveAction,
 } from '../qortal/qapp-file-save-request';
 import { serializeQortalRequestError } from '../qortal/qortal-request-errors';
+import {
+  dispatchQAppGroupReadRequest,
+  isQAppGroupReadAction,
+} from '../qortal/qapp-group-read-request';
 
 export const saveFileInChunks = async (
   blob: Blob,
@@ -195,6 +199,8 @@ export function openIndexedDB() {
 }
 
 export const listOfAllQortalRequests = [
+  'GET_GROUP_DATA',
+  'GET_GROUP_MEMBERS',
   'FILE_SAVE_OPEN',
   'FILE_SAVE_WRITE',
   'FILE_SAVE_FINISH',
@@ -321,6 +327,8 @@ export const listOfAllQortalRequests = [
 ];
 
 export const UIQortalRequests = [
+  'GET_GROUP_DATA',
+  'GET_GROUP_MEMBERS',
   'FILE_SAVE_OPEN',
   'FILE_SAVE_WRITE',
   'FILE_SAVE_FINISH',
@@ -649,6 +657,8 @@ export const useQortalMessageListener = (
 
     // Actions that are safe to deduplicate (read-only / idempotent)
     const deduplicableActions = new Set([
+      'GET_GROUP_DATA',
+      'GET_GROUP_MEMBERS',
       'FETCH_BLOCK_RANGE',
       'FETCH_BLOCK',
       'FETCH_QDN_RESOURCE',
@@ -757,37 +767,40 @@ export const useQortalMessageListener = (
           isFromExtension: message.isExtension,
           tabId,
         };
-        const requestPromise = isQAppFileSaveAction(message?.action)
-          ? dispatchQAppFileSaveRequest(message.payload, requestContext)
-          : isQAppReticulumAction(message?.action)
-            ? dispatchQAppReticulumRequest(message.payload, requestContext)
-            : isQAppPrivateChannelAction(message?.action)
-              ? dispatchQAppPrivateChannelRequest(
-                  message.payload,
-                  requestContext
-                )
-              : isQAppMoqAction(message?.action)
-                ? dispatchQAppMoqRequest(message.payload, requestContext)
-                : message?.action === 'SCREEN_CAPTURE_SELECT'
-                  ? dispatchQAppScreenCaptureRequest(message.payload)
-                  : window.sendMessage(
-                      message.action,
-                      message.payload,
-                      timeout,
-                      message.isExtension,
-                      {
-                        name: appName,
-                        service: appService,
-                        tabId,
-                      }
-                    );
+        const requestPromise = isQAppGroupReadAction(message?.action)
+          ? dispatchQAppGroupReadRequest(message.payload)
+          : isQAppFileSaveAction(message?.action)
+            ? dispatchQAppFileSaveRequest(message.payload, requestContext)
+            : isQAppReticulumAction(message?.action)
+              ? dispatchQAppReticulumRequest(message.payload, requestContext)
+              : isQAppPrivateChannelAction(message?.action)
+                ? dispatchQAppPrivateChannelRequest(
+                    message.payload,
+                    requestContext
+                  )
+                : isQAppMoqAction(message?.action)
+                  ? dispatchQAppMoqRequest(message.payload, requestContext)
+                  : message?.action === 'SCREEN_CAPTURE_SELECT'
+                    ? dispatchQAppScreenCaptureRequest(message.payload)
+                    : window.sendMessage(
+                        message.action,
+                        message.payload,
+                        timeout,
+                        message.isExtension,
+                        {
+                          name: appName,
+                          service: appService,
+                          tabId,
+                        }
+                      );
 
         // Store the promise for deduplication
         if (isDeduplicable) {
           pendingRequests.set(requestKey, requestPromise);
-          requestPromise.finally(() => {
-            pendingRequests.delete(requestKey);
-          });
+          requestPromise.then(
+            () => pendingRequests.delete(requestKey),
+            () => pendingRequests.delete(requestKey)
+          );
         }
 
         requestPromise
@@ -950,7 +963,10 @@ export const useQortalMessageListener = (
           payload: { name: event?.data?.payload?.name },
         };
         if (nativeGuestActive) nativeViewRef.current?.send('qapp:event', reply);
-        else if ((window as Window & { hubHosted?: boolean }).hubHosted && event.source)
+        else if (
+          (window as Window & { hubHosted?: boolean }).hubHosted &&
+          event.source
+        )
           event.source.postMessage(reply, event.origin);
         // Respond to close the MessageChannel and prevent pending connections
         if (event.ports[0]) {
@@ -960,13 +976,18 @@ export const useQortalMessageListener = (
     };
 
     const nativeView = nativeGuestActive ? nativeViewRef?.current : null;
-    const releaseNativeBridge = nativeView && guestDocumentId
-      ? attachQAppRequestBridge(nativeView, guestDocumentId, listener)
-      : undefined;
+    const releaseNativeBridge =
+      nativeView && guestDocumentId
+        ? attachQAppRequestBridge(nativeView, guestDocumentId, listener)
+        : undefined;
     const browserListener = (event: MessageEvent) => {
       const frame = nativeViewRef?.current as HTMLIFrameElement | undefined;
-      if (!(window as Window & { hubHosted?: boolean }).hubHosted || nativeGuestActive ||
-        !isHostedQappMessage(event, frame)) return;
+      if (
+        !(window as Window & { hubHosted?: boolean }).hubHosted ||
+        nativeGuestActive ||
+        !isHostedQappMessage(event, frame)
+      )
+        return;
       void listener(event);
     };
     window.addEventListener('message', browserListener);
@@ -985,11 +1006,14 @@ export const useQortalMessageListener = (
 
   useEffect(() => {
     const api = window.electronAPI;
-    const hosted = Boolean((window as Window & { hubHosted?: boolean }).hubHosted);
+    const hosted = Boolean(
+      (window as Window & { hubHosted?: boolean }).hubHosted
+    );
     // Hosted AppViewer mounts its iframe after resolving the initial URL. The
     // ref can be empty on this effect's first run without any dependency later
     // changing. Subscribe now and resolve the current view for each delivery.
-    if (!api || (!nativeGuestActive && !hosted) || tabId == null || !appName) return;
+    if (!api || (!nativeGuestActive && !hosted) || tabId == null || !appName)
+      return;
     let identity;
     try {
       identity = normalizeQappIdentityContext({
@@ -1010,7 +1034,8 @@ export const useQortalMessageListener = (
       if (!nativeView?.isConnected) return;
       if (hosted && nativeView.contentWindow) {
         const origin = new URL(nativeView.src).origin;
-        if (origin !== location.origin) nativeView.contentWindow.postMessage(payload, origin);
+        if (origin !== location.origin)
+          nativeView.contentWindow.postMessage(payload, origin);
       } else nativeView.send('qapp:event', payload);
     };
     const unsubscribe = api.onQAppReticulumEvent?.((payload) => {

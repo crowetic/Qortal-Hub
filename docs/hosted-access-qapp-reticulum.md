@@ -1,5 +1,9 @@
 # Hosted Access Q-App Reticulum lifecycle
 
+Public group details/member reads are separate renderer capabilities, documented
+in [native Q-App group reads](qapp-group-reads.md). They use `qortalRequest` and
+Hub's selected Core without passing through the Reticulum daemon.
+
 The hotel incident demo uses the generic Reticulum v1 Q-App capability already
 present in `hosted-access` at
 `8ebdf460c8e45620abafdfb36c8908dccec000dd`. No whole-branch merge or new
