@@ -6,6 +6,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useId,
   useMemo,
   useReducer,
   useRef,
@@ -899,6 +900,8 @@ function ReticulumSortableChannelButton({
       ref={setNodeRef}
       {...attributes}
       {...listeners}
+      aria-disabled={undefined}
+      aria-current={selected || undefined}
       onClick={() => onSelect(channel.channelId)}
       onContextMenu={(event) => {
         if (!isAdmin) return;
@@ -1376,6 +1379,7 @@ export const ChatGroup = ({
     resources: true,
     manager: true,
     autoWelcome: true,
+    groupCall: true,
   },
 }) => {
   const userInfo = useAtomValue(userInfoAtom);
@@ -1532,6 +1536,9 @@ export const ChatGroup = ({
   );
   const [reticulumChannelSidebarOpen, setReticulumChannelSidebarOpen] =
     useState(false);
+  const reticulumChannelSidebarId = useId();
+  const reticulumChannelSidebarToggle = useRef<HTMLButtonElement>(null);
+  const reticulumChannelSidebarClose = useRef<HTMLButtonElement>(null);
   const [reticulumChannelSidebarWidth, setReticulumChannelSidebarWidth] =
     useState(242);
   const reticulumChannelSidebarResizeCleanupRef = useRef<(() => void) | null>(
@@ -8494,6 +8501,11 @@ export const ChatGroup = ({
     return () => cancelAnimationFrame(frame);
   }, [reticulumChannelSettingsOpen, reticulumChannelSettingsView]);
 
+  const closeReticulumChannelSidebar = () => {
+    setReticulumChannelSidebarOpen(false);
+    reticulumChannelSidebarToggle.current?.focus();
+  };
+
   const renderReticulumChannelButton = (channel: ReticulumGroupChannel) => {
     const selected = channel.channelId === selectedReticulumChannelId;
     const channelSummary = reticulumChannelSummariesById.get(channel.channelId);
@@ -8518,6 +8530,7 @@ export const ChatGroup = ({
         mentionCount={mentionCount}
         onContextMenu={openReticulumChannelContextMenu}
         onSelect={(channelId) => {
+          if (reticulumChannelSidebarOpen) closeReticulumChannelSidebar();
           if (channelId === selectedReticulumChannelId) return;
           setSelectedReticulumChannelId(channelId);
           setMessages([]);
@@ -8762,8 +8775,21 @@ export const ChatGroup = ({
       >
         {reticulumChatEnabled && (
           <Box
+            id={reticulumChannelSidebarId}
             data-tour="hub-channel-list"
             onContextMenu={openReticulumChannelAreaContextMenu}
+            onKeyDown={(event) => {
+              if (
+                event.key !== 'Escape' ||
+                event.defaultPrevented ||
+                !reticulumChannelSidebarOpen ||
+                !reticulumChannelSidebarClose.current?.getClientRects().length
+              ) {
+                return;
+              }
+              event.stopPropagation();
+              closeReticulumChannelSidebar();
+            }}
             sx={{
               backgroundColor: theme.palette.background.surface,
               borderRight: `1px solid ${theme.palette.divider}`,
@@ -8776,6 +8802,10 @@ export const ChatGroup = ({
               scrollbarWidth: 'none',
               top: 0,
               transition: { xs: 'left 0.18s ease', md: 'none' },
+              visibility: {
+                xs: reticulumChannelSidebarOpen ? 'visible' : 'hidden',
+                md: 'visible',
+              },
               width: { xs: 224, md: reticulumChannelSidebarWidth },
               minWidth: { xs: 224, md: 220 },
               maxWidth: { xs: 224, md: 264 },
@@ -8941,6 +8971,21 @@ export const ChatGroup = ({
                   </Box>
                 </Tooltip>
               </ContextMenu>
+              <IconButton
+                ref={reticulumChannelSidebarClose}
+                aria-label={t('core:action.close', {
+                  postProcess: 'capitalizeFirstChar',
+                })}
+                onClick={closeReticulumChannelSidebar}
+                sx={{
+                  display: { xs: 'inline-flex', md: 'none' },
+                  width: 44,
+                  height: 44,
+                  flexShrink: 0,
+                }}
+              >
+                <CloseIcon fontSize="small" />
+              </IconButton>
             </Box>
             {isReticulumChannelMetadataVisible && (
               <DndContext
@@ -9351,7 +9396,7 @@ export const ChatGroup = ({
 
         {reticulumChatEnabled && reticulumChannelSidebarOpen && (
           <Box
-            onClick={() => setReticulumChannelSidebarOpen(false)}
+            onClick={closeReticulumChannelSidebar}
             sx={{
               backgroundColor: alpha(theme.palette.common.black, 0.38),
               bottom: 0,
@@ -9390,14 +9435,23 @@ export const ChatGroup = ({
             >
               <Tooltip title={t('group:chat_group.channels')}>
                 <IconButton
-                  onClick={() =>
-                    setReticulumChannelSidebarOpen((open) => !open)
-                  }
+                  ref={reticulumChannelSidebarToggle}
+                  aria-label={t('group:chat_group.channels')}
+                  aria-controls={reticulumChannelSidebarId}
+                  aria-expanded={reticulumChannelSidebarOpen}
+                  onClick={() => {
+                    setReticulumChannelSidebarOpen(true);
+                    requestAnimationFrame(() =>
+                      reticulumChannelSidebarClose.current?.focus()
+                    );
+                  }}
                   size="small"
                   sx={{
                     color: 'text.secondary',
                     display: { xs: 'inline-flex', md: 'none' },
                     flexShrink: 0,
+                    width: 44,
+                    height: 44,
                   }}
                 >
                   <TagRoundedIcon sx={{ fontSize: 20 }} />
@@ -9473,23 +9527,25 @@ export const ChatGroup = ({
                     width: '1px',
                   }}
                 />
-                {renderReticulumHeaderAction({
-                  label: groupCallJoining
-                    ? 'Joining'
-                    : groupCallInCall
-                      ? t('group:chat_group.leave_call')
-                      : t('group:chat_group.group_call'),
-                  icon: groupCallJoining ? (
-                    <CircularProgress size={17} sx={{ color: 'inherit' }} />
-                  ) : groupCallInCall ? (
-                    <CallEndRoundedIcon sx={{ fontSize: 19 }} />
-                  ) : (
-                    <CallIcon sx={{ fontSize: 19 }} />
-                  ),
-                  onClick: onGroupCallClick,
-                  disabled: groupCallDisabled || groupCallJoining,
-                  tooltip: groupCallTooltip || t('group:chat_group.group_call'),
-                })}
+                {embeddedCapabilities.groupCall !== false &&
+                  renderReticulumHeaderAction({
+                    label: groupCallJoining
+                      ? 'Joining'
+                      : groupCallInCall
+                        ? t('group:chat_group.leave_call')
+                        : t('group:chat_group.group_call'),
+                    icon: groupCallJoining ? (
+                      <CircularProgress size={17} sx={{ color: 'inherit' }} />
+                    ) : groupCallInCall ? (
+                      <CallEndRoundedIcon sx={{ fontSize: 19 }} />
+                    ) : (
+                      <CallIcon sx={{ fontSize: 19 }} />
+                    ),
+                    onClick: onGroupCallClick,
+                    disabled: groupCallDisabled || groupCallJoining,
+                    tooltip:
+                      groupCallTooltip || t('group:chat_group.group_call'),
+                  })}
                 {embeddedCapabilities.calendar &&
                   renderReticulumHeaderAction({
                     active: reticulumCalendarOpen,

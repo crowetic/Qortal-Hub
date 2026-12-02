@@ -17,6 +17,8 @@ import {
   Snackbar,
   Typography,
 } from '@mui/material';
+import ChatBubbleOutlineRounded from '@mui/icons-material/ChatBubbleOutlineRounded';
+import PersonSearchRounded from '@mui/icons-material/PersonSearchRounded';
 import { useTranslation } from 'react-i18next';
 import '../utils/configureDomPurify';
 import './messages';
@@ -195,26 +197,32 @@ function Chat() {
         }}
       >
         <Box
+          component="nav"
+          data-nuqloud-chat-navigation
           sx={{
             display: 'flex',
-            flexWrap: { xs: 'wrap', sm: 'nowrap' },
             alignItems: 'center',
             gap: { xs: 1, sm: 2 },
-            px: 2,
-            py: 1,
+            px: { xs: 1, sm: 2 },
+            py: { xs: 0, sm: 0.5 },
+            minHeight: { xs: 44, sm: 0 },
+            flexShrink: 0,
             borderBottom: 1,
             borderColor: 'divider',
           }}
         >
-          <Button onClick={() => setDirect(false)} aria-pressed={!direct}>
-            {t('reticulum:nuqloud.groups')}
-          </Button>
           <Button
-            onClick={() => void openDirect()}
-            disabled={!configuration.features?.direct}
-            aria-pressed={direct}
+            onClick={() => setDirect(false)}
+            aria-pressed={!direct}
+            sx={{
+              minHeight: { xs: 44, sm: 36 },
+              display: {
+                xs: direct ? 'inline-flex' : 'none',
+                sm: 'inline-flex',
+              },
+            }}
           >
-            {t('reticulum:nuqloud.direct_messages')}
+            {t('reticulum:nuqloud.groups')}
           </Button>
           {!direct && (
             <Typography
@@ -233,7 +241,12 @@ function Chat() {
               disabled={!groups.length}
               onChange={(event) => setGroupId(Number(event.target.value))}
               inputProps={{ 'aria-label': t('reticulum:nuqloud.your_groups') }}
-              sx={{ minWidth: 120, flex: 1, maxWidth: 480 }}
+              sx={{
+                minWidth: 0,
+                flex: 1,
+                maxWidth: 480,
+                '& .MuiSelect-select': { py: { xs: 1, sm: undefined } },
+              }}
             >
               {groups.map((item) => (
                 <MenuItem key={item.groupId} value={item.groupId}>
@@ -243,14 +256,39 @@ function Chat() {
             </Select>
           )}
           <Button
+            onClick={() => void openDirect()}
+            disabled={!configuration.features?.direct}
+            aria-label={t('reticulum:nuqloud.direct_messages')}
+            title={t('reticulum:nuqloud.direct_messages')}
+            aria-pressed={direct}
+            sx={{ minWidth: 44, minHeight: { xs: 44, sm: 36 }, flexShrink: 0 }}
+          >
+            <ChatBubbleOutlineRounded sx={{ display: { sm: 'none' } }} />
+            <Box
+              component="span"
+              sx={{ display: { xs: 'none', sm: 'inline' } }}
+            >
+              {t('reticulum:nuqloud.direct_messages')}
+            </Box>
+          </Button>
+          <Button
             size="small"
+            aria-label={t('group:find_groups.title')}
+            title={t('group:find_groups.title')}
+            sx={{ minWidth: 44, minHeight: { xs: 44, sm: 36 }, flexShrink: 0 }}
             onClick={() => {
               void parentRequest('directory').catch(() =>
                 setNotice(t('reticulum:nuqloud.request_failed'))
               );
             }}
           >
-            {t('group:find_groups.title')}
+            <PersonSearchRounded sx={{ display: { sm: 'none' } }} />
+            <Box
+              component="span"
+              sx={{ display: { xs: 'none', sm: 'inline' } }}
+            >
+              {t('group:find_groups.title')}
+            </Box>
           </Button>
         </Box>
         <Box
@@ -293,6 +331,7 @@ function Chat() {
                 resources: true,
                 manager: false,
                 autoWelcome: false,
+                groupCall: false,
               }}
             />
           ) : (
