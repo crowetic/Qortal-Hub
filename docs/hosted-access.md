@@ -283,6 +283,33 @@ Q-App private channels/MoQ need reachable authenticated RNS services and a
 compatible community MASQUE relay, as they do on desktop. The build includes the
 native sidecar. WebRTC NAT traversal depends on the configured ICE servers.
 
+## Follow-up for production calls
+
+The 3 December 2026 check of hub.qortal.link found three online outbound
+Reticulum backbone interfaces on its shared daemon. Its custom RNS config lists
+the three Crowetic backbones and disables discovery, so the managed defaults do
+not apply. Desktop Hub uses six fixed endpoints and allows up to five
+auto-connected discovered interfaces. The hosted daemon already knows routes
+beyond its upstream links. The number of upstream connections is separate from
+the per-account Hub overlay peer count.
+
+- **Routing resilience.** Compare the current three backbones with additional
+  known-good desktop bootstraps in staging. Test loss of one upstream and
+  measure route recovery, signaling latency, and connection churn. If using
+  remote discovery, choose trusted sources and a bounded connection limit.
+- **Status reporting.** Map the hosted bridge's outbound, inbound and receiving
+  overlay counts to the desktop status fields used by the renderer. Show
+  connected remote interfaces separately from active Hub overlay peers and
+  validate both on a signed-in Hosted Access session.
+- **Media connectivity.** The public hub.qortal.link browser config currently
+  has an empty `iceServers` list. Desktop uses its STUN coordinator. Configure
+  STUN and a TURN relay with short-lived credentials where needed, and verify
+  ICE candidate selection as well as Reticulum signaling.
+- **Call acceptance.** Test direct and group voice and screen sharing across
+  separate networks with hosted-to-hosted and hosted-to-desktop pairs. Check
+  call setup, audio in both directions, fallback, and recovery after a network
+  change. A healthy backbone count alone cannot establish these outcomes.
+
 ## Test
 
 ```bash
