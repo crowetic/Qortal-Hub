@@ -52,12 +52,7 @@ export async function dispatchQAppReticulumRequest(
     name: identity.name,
     service: identity.service,
   };
-  // The approval names the app with its service, as every other one does.
-  const appInfo = {
-    tabId: context.tabId,
-    name: context.appName,
-    service: context.appService,
-  };
+  const appInfo = { tabId: context.tabId, name: context.appName };
 
   if (message.action === 'RNS_REQUEST') {
     if (!api.qappReticulumRequest)

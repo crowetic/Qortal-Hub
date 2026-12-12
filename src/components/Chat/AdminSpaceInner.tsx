@@ -9,25 +9,21 @@ import {
 import {
   Box,
   Button,
+  Checkbox,
+  FormControlLabel,
   Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
+  List,
+  ListItemButton,
+  ListItemText,
   Typography,
 } from '@mui/material';
-import { getGroupAdmins, getPublishesFromAdmins } from '../Group/groupApi';
 import {
-  groupKeyPublishFailureKey,
-  publishGroupKeyUpdate,
-  type GroupKeyPublishResult,
-} from '../Group/groupKeyPublish';
-import {
-  adminSearchNames,
-  isNoAdminNames,
-  keepAdminKeyFiles,
-  noAdminNames,
-  type NoAdminNames,
-} from '../Group/adminKeyFiles';
+  getAllPublishesFromAdmins,
+  getPublishesFromAdmins,
+} from '../Group/groupApi';
 import { decryptResource } from '../Group/groupDataPublishes';
 import { validateSecretKey } from '../Group/groupValidation';
 import { getFee } from '../../background/background.ts';
@@ -47,40 +43,44 @@ import {
 export const getPublishesFromAdminsAdminSpace = async (
   admins: string[],
   groupId
-): Promise<Record<string, unknown> | false | NoAdminNames> => {
-  // With no admin name the search would match any publisher's file.
-  const names = adminSearchNames(admins);
-  if (names.length === 0) return noAdminNames();
-  const identifier = `admins-symmetric-qchat-group-${groupId}`;
-  const queryString = names
+) => {
+  const queryString = admins
     .map((name) => `name=${encodeURIComponent(name)}`)
     .join('&');
-  const url = `${getBaseApiReact()}${getArbitrarySearchSimpleEndpointReact()}?mode=ALL&service=DOCUMENT_PRIVATE&identifier=${identifier}&exactmatchnames=true&limit=0&reverse=true&${queryString}`;
+  const url = `${getBaseApiReact()}${getArbitrarySearchSimpleEndpointReact()}?mode=ALL&service=DOCUMENT_PRIVATE&identifier=admins-symmetric-qchat-group-${groupId}&exactmatchnames=true&limit=0&reverse=true&${queryString}&prefix=true`;
   const response = await fetch(url);
 
   if (!response.ok) {
     throw new Error(i18next.t('core:message.error.network_generic'));
   }
   const adminData = await response.json();
-  if (!Array.isArray(adminData)) {
-    throw new Error(i18next.t('core:message.error.network_generic'));
+
+  const filterId = adminData.filter(
+    (data: any) => data.identifier === `admins-symmetric-qchat-group-${groupId}`
+  );
+
+  if (filterId?.length === 0) {
+    return false;
   }
 
-  return keepAdminKeyFiles(adminData, names, identifier)[0] ?? false;
+  const sortedData = filterId.sort((a: any, b: any) => {
+    // Get the most recent date for both a and b
+    const dateA = a.updated ? new Date(a.updated) : new Date(a.created);
+    const dateB = b.updated ? new Date(b.updated) : new Date(b.created);
+
+    // Sort by most recent
+    return dateB.getTime() - dateA.getTime();
+  });
+
+  return sortedData[0];
 };
 
 const EMPTY_ADMINS = [];
 
-/**
- * The admin panel's group key and admin key. Any admin may publish either:
- * every publish adds a key on the merged key list read again right before it
- * (see groupKeyPublish.ts), and Core decides who is an admin.
- */
 export const AdminSpaceInner = ({
   selectedGroup,
   adminsWithNames = EMPTY_ADMINS,
-  // Unused: any admin may publish the keys, whoever owns the group.
-  isOwner: _isOwner,
+  isOwner,
   compact = false,
 }) => {
   const [adminGroupSecretKey, setAdminGroupSecretKey] = useState(null);
@@ -97,13 +97,25 @@ export const AdminSpaceInner = ({
   const [groupKeyLoadError, setGroupKeyLoadError] = useState(false);
   const [adminKeyLoadError, setAdminKeyLoadError] = useState(false);
   const [isLoadingPublishKey, setIsLoadingPublishKey] = useState(false);
+  const [groupKeyPublishSelectOpen, setGroupKeyPublishSelectOpen] =
+    useState(false);
+  const [groupKeyPublishList, setGroupKeyPublishList] = useState<any[]>([]);
+  const [loadingGroupKeyPublishList, setLoadingGroupKeyPublishList] =
+    useState(false);
+  const [groupKeyPublishListError, setGroupKeyPublishListError] =
+    useState(false);
+  const [selectedPublishForGroupKey, setSelectedPublishForGroupKey] =
+    useState(null);
   const [isPublishingGroupKey, setIsPublishingGroupKey] = useState(false);
   const [groupKeyPublishConfirmOpen, setGroupKeyPublishConfirmOpen] =
     useState(false);
+  const [addNewKey, setAddNewKey] = useState(false);
   const [publishedGroupKey, setPublishedGroupKey] = useState(false);
   const operationInProgress = useRef(false);
   const groupRef = useRef(selectedGroup);
   groupRef.current = selectedGroup;
+  const ownerRef = useRef(isOwner);
+  ownerRef.current = isOwner;
   const adminScopeRef = useRef('');
   adminScopeRef.current = JSON.stringify(
     adminsWithNames.map((admin) => [admin?.address, admin?.name])
@@ -158,34 +170,13 @@ export const AdminSpaceInner = ({
     [setInfoSnackCustom, setOpenSnackGlobal, t]
   );
 
-  const noAdminNamesError = useCallback(
-    () =>
-      new Error(
-        t('group:message.error.no_admin_names', {
-          postProcess: 'capitalizeFirstChar',
-        })
-      ),
-    [t]
-  );
-
-  // The names to look up key files with. The admin list passed in is empty
-  // both while it loads and when no admin has a registered name, so an empty
-  // list is checked with Core: only a group whose admins Core lists, none of
-  // them with a name, searches with no names (and so gets `NoAdminNames`).
-  // When Core lists named admins the list passed in hasn't arrived yet: the
-  // panel waits for it, as publishing needs it too.
-  const searchNames = useCallback(
-    async (groupId) => {
-      const names = adminsWithNames.map((admin) => admin?.name).filter(Boolean);
-      if (!groupId) throw new Error(t('core:message.error.network_generic'));
-      if (names.length > 0) return names;
-      const admins = await getGroupAdmins(groupId);
-      if (!admins?.addresses?.length || admins.names?.length !== 0)
-        throw new Error(t('core:message.error.network_generic'));
-      return [];
-    },
-    [adminsWithNames, t]
-  );
+  const adminNames = useCallback(() => {
+    const names = adminsWithNames.map((admin) => admin?.name).filter(Boolean);
+    if (!selectedGroup || names.length === 0) {
+      throw new Error(t('core:message.error.network_generic'));
+    }
+    return names;
+  }, [adminsWithNames, selectedGroup, t]);
 
   const readKeyPublish = async (publish) => {
     const res = await fetch(
@@ -210,11 +201,7 @@ export const AdminSpaceInner = ({
     setIsFetchingGroupSecretKey(true);
     setGroupKeyLoadError(false);
     try {
-      const latest = await getPublishesFromAdmins(
-        await searchNames(groupId),
-        groupId
-      );
-      if (isNoAdminNames(latest)) throw noAdminNamesError();
+      const latest = await getPublishesFromAdmins(adminNames(), groupId);
       if (latest !== false && !latest)
         throw new Error(t('core:message.error.network_generic'));
       if (!isCurrentGroup(groupId) || revision !== groupLoadRevision.current)
@@ -231,7 +218,7 @@ export const AdminSpaceInner = ({
       if (isCurrentGroup(groupId) && revision === groupLoadRevision.current)
         setIsFetchingGroupSecretKey(false);
     }
-  }, [noAdminNamesError, searchNames, selectedGroup, showError]);
+  }, [adminNames, selectedGroup, showError]);
 
   const getAdminGroupSecretKey = useCallback(async () => {
     const groupId = selectedGroup;
@@ -240,10 +227,9 @@ export const AdminSpaceInner = ({
     setAdminKeyLoadError(false);
     try {
       const latest = await getPublishesFromAdminsAdminSpace(
-        await searchNames(groupId),
+        adminNames(),
         groupId
       );
-      if (isNoAdminNames(latest)) throw noAdminNamesError();
       const key = latest ? await readKeyPublish(latest) : null;
       if (!isCurrentGroup(groupId) || revision !== adminLoadRevision.current)
         return;
@@ -260,13 +246,16 @@ export const AdminSpaceInner = ({
       if (isCurrentGroup(groupId) && revision === adminLoadRevision.current)
         setIsFetchingAdminGroupSecretKey(false);
     }
-  }, [noAdminNamesError, searchNames, selectedGroup, showError]);
+  }, [adminNames, selectedGroup, showError]);
 
   useEffect(() => {
     setGroupSecretKeyPublishDetails(null);
     setAdminGroupSecretKey(null);
     setAdminGroupSecretKeyPublishDetails(null);
+    setSelectedPublishForGroupKey(null);
+    setGroupKeyPublishSelectOpen(false);
     setGroupKeyPublishConfirmOpen(false);
+    setAddNewKey(false);
     setPublishedGroupKey(false);
     void getGroupSecretKey();
     void getAdminGroupSecretKey();
@@ -313,7 +302,7 @@ export const AdminSpaceInner = ({
     ]);
   };
 
-  const openGroupKeyPublishConfirm = () => {
+  const openGroupKeyPublishSelect = async () => {
     if (
       isBusy ||
       operationInProgress.current ||
@@ -321,22 +310,36 @@ export const AdminSpaceInner = ({
       groupKeyLoadError
     )
       return;
-    setGroupKeyPublishConfirmOpen(true);
+    setAddNewKey(false);
+    setSelectedPublishForGroupKey(null);
+    if (groupSecretKeyPublishDetails === false) {
+      setGroupKeyPublishConfirmOpen(true);
+      return;
+    }
+    const groupId = selectedGroup;
+    setGroupKeyPublishSelectOpen(true);
+    setLoadingGroupKeyPublishList(true);
+    setGroupKeyPublishListError(false);
+    try {
+      const list = await getAllPublishesFromAdmins(adminNames(), groupId);
+      if (!isCurrentGroup(groupId)) return;
+      setGroupKeyPublishList(list);
+      if (list.length === 0) {
+        setGroupSecretKeyPublishDetails(false);
+        setGroupKeyPublishSelectOpen(false);
+        setGroupKeyPublishConfirmOpen(true);
+      }
+    } catch (error) {
+      if (!isCurrentGroup(groupId)) return;
+      setGroupKeyPublishList([]);
+      setGroupKeyPublishListError(true);
+      showError(error);
+    } finally {
+      if (isCurrentGroup(groupId)) setLoadingGroupKeyPublishList(false);
+    }
   };
 
-  /** A publish that didn't happen: its reason, in the user's language. */
-  const publishFailure = (result: GroupKeyPublishResult) => {
-    const failure = result as { code: string; message?: string };
-    if (failure.code === 'publish_failed' && failure.message)
-      return new Error(failure.message);
-    return new Error(
-      t(groupKeyPublishFailureKey(failure.code), {
-        postProcess: 'capitalizeFirstChar',
-      })
-    );
-  };
-
-  const publishGroupKey = async () => {
+  const publishGroupKeyFromSelection = async () => {
     if (
       operationInProgress.current ||
       groupKeyLoadError ||
@@ -350,22 +353,44 @@ export const AdminSpaceInner = ({
     setIsPublishingGroupKey(true);
     let paused = false;
     try {
+      const names = adminNames();
       await confirmFee();
       if (!isCurrentGroup(groupId) || adminScope !== adminScopeRef.current)
         return;
       pauseAllQueues();
       paused = true;
-      // The merged key list is read again inside: another admin may have
-      // published meanwhile, and no key is ever dropped.
-      const result = await publishGroupKeyUpdate({
-        groupId: Number(groupId),
-        scope: 'g',
-      });
-      if (!result.ok) throw publishFailure(result);
-      recordPublish(result.response, groupId);
+      // Recheck an empty state after confirmation: another admin may have
+      // published in the meantime. Never discard an existing key history.
+      const publish =
+        selectedPublishForGroupKey ||
+        (await getPublishesFromAdmins(names, groupId));
+      if (publish !== false && !publish)
+        throw new Error(t('core:message.error.network_generic'));
+      const previousData = publish ? await readKeyPublish(publish) : null;
+      if (!isCurrentGroup(groupId) || adminScope !== adminScopeRef.current)
+        return;
+      const response = await window.sendMessage(
+        'encryptAndPublishSymmetricKeyGroupChat',
+        {
+          groupId,
+          previousData,
+          isOwner: ownerRef.current === true,
+          addKey: Boolean(
+            previousData && ownerRef.current === true && addNewKey
+          ),
+        }
+      );
+      if (!response || response.error)
+        throw new Error(
+          response?.error || t('auth:message.error.reencrypt_secret_key')
+        );
+      recordPublish(response, groupId);
       if (isCurrentGroup(groupId)) {
         setPublishedGroupKey(true);
         setGroupKeyPublishConfirmOpen(false);
+        setGroupKeyPublishSelectOpen(false);
+        setSelectedPublishForGroupKey(null);
+        setAddNewKey(false);
       }
     } catch (error) {
       if (isCurrentGroup(groupId)) showError(error);
@@ -390,18 +415,25 @@ export const AdminSpaceInner = ({
     setIsLoadingPublishKey(true);
     let paused = false;
     try {
+      const names = adminNames();
       await confirmFee();
       if (!isCurrentGroup(groupId) || adminScope !== adminScopeRef.current)
         return;
       pauseAllQueues();
       paused = true;
-      // Sealed for every admin Core lists, named or not.
-      const result = await publishGroupKeyUpdate({
-        groupId: Number(groupId),
-        scope: 'a',
-      });
-      if (!result.ok) throw publishFailure(result);
-      recordPublish(result.response, groupId, 'admin');
+      const publish = await getPublishesFromAdminsAdminSpace(names, groupId);
+      const previousData = publish ? await readKeyPublish(publish) : null;
+      if (!isCurrentGroup(groupId) || adminScope !== adminScopeRef.current)
+        return;
+      const response = await window.sendMessage(
+        'encryptAndPublishSymmetricKeyGroupChatForAdmins',
+        { groupId, previousData, admins: adminsWithNames }
+      );
+      if (!response || response.error)
+        throw new Error(
+          response?.error || t('auth:message.error.reencrypt_secret_key')
+        );
+      recordPublish(response, groupId, 'admin');
       if (isCurrentGroup(groupId)) void getAdminGroupSecretKey();
     } catch (error) {
       if (isCurrentGroup(groupId)) showError(error);
@@ -544,7 +576,7 @@ export const AdminSpaceInner = ({
           </>
         )}
         <Button
-          onClick={openGroupKeyPublishConfirm}
+          onClick={openGroupKeyPublishSelect}
           loading={isPublishingGroupKey}
           disabled={
             isBusy ||
@@ -559,8 +591,102 @@ export const AdminSpaceInner = ({
         >
           {groupSecretKeyPublishDetails === false
             ? t('group:admin_space.create_gsk')
-            : t('group:admin_space.publish_gsk')}
+            : compact
+              ? t('group:admin_space.publish_gsk')
+              : t('auth:action.publish_group_secret_key', {
+                  postProcess: 'capitalizeFirstChar',
+                })}
         </Button>
+
+        <Dialog
+          open={groupKeyPublishSelectOpen}
+          onClose={() => {
+            if (!isPublishingGroupKey) {
+              setGroupKeyPublishSelectOpen(false);
+              setSelectedPublishForGroupKey(null);
+            }
+          }}
+          maxWidth="sm"
+          fullWidth
+        >
+          <DialogTitle>
+            {t('auth:message.generic.select_publish_to_update_from', {
+              postProcess: 'capitalizeFirstChar',
+            })}
+          </DialogTitle>
+          <DialogContent>
+            {loadingGroupKeyPublishList ? (
+              <Typography>
+                {t('auth:message.generic.fetching_group_secret_key', {
+                  postProcess: 'capitalizeFirstChar',
+                })}
+              </Typography>
+            ) : groupKeyPublishListError ? (
+              <Typography color="error">
+                {t('core:message.error.network_generic')}
+              </Typography>
+            ) : groupKeyPublishList.length === 0 ? (
+              <Typography>
+                {t('auth:message.generic.no_secret_key_published', {
+                  postProcess: 'capitalizeFirstChar',
+                })}
+              </Typography>
+            ) : (
+              <List dense>
+                {groupKeyPublishList.map((publish) => {
+                  const ts = publish?.updated ?? publish?.created ?? 0;
+                  const dateNum =
+                    typeof ts === 'number' ? ts : new Date(ts).getTime();
+                  const label = t('auth:message.generic.last_encryption_date', {
+                    date: formatTimestampForum(dateNum),
+                    name: publish?.name ?? '',
+                    postProcess: 'capitalizeFirstChar',
+                  });
+                  return (
+                    <ListItemButton
+                      key={`${publish.name}-${dateNum}`}
+                      selected={
+                        selectedPublishForGroupKey?.name === publish.name &&
+                        (selectedPublishForGroupKey?.updated ??
+                          selectedPublishForGroupKey?.created) === ts
+                      }
+                      onClick={() => setSelectedPublishForGroupKey(publish)}
+                    >
+                      <ListItemText primary={label} />
+                    </ListItemButton>
+                  );
+                })}
+              </List>
+            )}
+          </DialogContent>
+          <DialogActions>
+            <Button
+              onClick={() => {
+                setGroupKeyPublishSelectOpen(false);
+                setSelectedPublishForGroupKey(null);
+              }}
+              disabled={isPublishingGroupKey}
+            >
+              {t('core:action.cancel', {
+                postProcess: 'capitalizeFirstChar',
+              })}
+            </Button>
+            <Button
+              variant="contained"
+              loading={isPublishingGroupKey}
+              onClick={() => setGroupKeyPublishConfirmOpen(true)}
+              disabled={
+                loadingGroupKeyPublishList ||
+                groupKeyPublishListError ||
+                !selectedPublishForGroupKey
+              }
+            >
+              {t('core:action.publish', {
+                postProcess: 'capitalizeFirstChar',
+              })}
+            </Button>
+          </DialogActions>
+        </Dialog>
 
         <Dialog
           open={groupKeyPublishConfirmOpen}
@@ -576,14 +702,39 @@ export const AdminSpaceInner = ({
           <DialogContent>
             <Typography>
               {t(
-                groupSecretKeyPublishDetails === false
-                  ? 'group:admin_space.create_gsk_confirm'
-                  : 'group:admin_space.publish_gsk_confirm',
+                selectedPublishForGroupKey
+                  ? 'auth:message.generic.confirm_publish_group_secret_key_body'
+                  : 'group:admin_space.create_gsk_confirm',
                 {
                   postProcess: 'capitalizeFirstChar',
                 }
               )}
             </Typography>
+            {selectedPublishForGroupKey && isOwner === true && (
+              <>
+                <FormControlLabel
+                  control={
+                    <Checkbox
+                      checked={addNewKey}
+                      disabled={isBusy}
+                      onChange={(event) => setAddNewKey(event.target.checked)}
+                    />
+                  }
+                  label={t('group:message.generic.add_new_key_option', {
+                    postProcess: 'capitalizeFirstChar',
+                  })}
+                />
+                <Typography
+                  variant="caption"
+                  color="text.secondary"
+                  display="block"
+                >
+                  {t('group:message.generic.add_new_key_sparingly', {
+                    postProcess: 'capitalizeFirstChar',
+                  })}
+                </Typography>
+              </>
+            )}
           </DialogContent>
           <DialogActions>
             <Button
@@ -596,7 +747,7 @@ export const AdminSpaceInner = ({
             </Button>
             <Button
               variant="contained"
-              onClick={publishGroupKey}
+              onClick={publishGroupKeyFromSelection}
               loading={isPublishingGroupKey}
               disabled={isLoadingPublishKey}
             >
@@ -618,7 +769,9 @@ export const AdminSpaceInner = ({
         >
           {compact
             ? t('group:admin_space.gsk_description_compact')
-            : t('group:admin_space.gsk_description')}
+            : t('auth:tips.key_encrypt_group', {
+                postProcess: 'capitalizeFirstChar',
+              })}
         </Typography>
       </Box>
 
@@ -728,7 +881,11 @@ export const AdminSpaceInner = ({
         >
           {!adminGroupSecretKey
             ? t('group:admin_space.create_ask')
-            : t('group:admin_space.publish_ask')}
+            : compact
+              ? t('group:admin_space.publish_ask')
+              : t('auth:action.publish_admin_secret_key', {
+                  postProcess: 'capitalizeFirstChar',
+                })}
         </Button>
 
         {!compact && <Spacer height="20px" />}
@@ -740,7 +897,11 @@ export const AdminSpaceInner = ({
             lineHeight: compact ? 1.45 : 'normal',
           }}
         >
-          {t('group:admin_space.ask_description')}
+          {compact
+            ? t('group:admin_space.ask_description')
+            : t('auth:tips.key_encrypt_admin', {
+                postProcess: 'capitalizeFirstChar',
+              })}
         </Typography>
       </Box>
 

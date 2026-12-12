@@ -27,9 +27,6 @@ import { memberGroupsAtom } from '../../atoms/global';
 import { getReticulumGroupMetadata } from '../Group/ReticulumGroupAbout';
 import { getNameInfo } from '../Group/groupApi';
 import { GroupScoreBadge } from '../Group/ReticulumGroupLevel';
-import { useGroupAvatarName } from '../Group/useGroupAvatarNames';
-import { useGroupAvatarPicture } from '../Group/groupAvatarPicture';
-import { groupAvatarUrl } from '../Group/groupAvatarName';
 import {
   getReticulumGroupScoreColor,
   useReticulumGroupScore,
@@ -214,14 +211,13 @@ function InviteCard({ groupId }: { groupId: string }) {
     group?.groupType === 'OPEN';
   const description = group?.description ?? group?.groupDescription ?? '';
   const memberCount = Number(group?.memberCount) || 0;
-  const groupScore = useReticulumGroupScore(groupId);
+  const groupScore = useReticulumGroupScore(groupId, isOpen);
   const groupScoreColor = groupScore
     ? getReticulumGroupScoreColor(groupScore.score)
     : 'rgba(151,161,178,0.38)';
-  const avatarName = useGroupAvatarName(groupId, group?.owner, ownerName);
-  const avatarUrl = groupAvatarUrl(getBaseApiReact(), avatarName, groupId);
-  // Tried again while Core still builds it (groupAvatarPicture.ts).
-  const avatarSrc = useGroupAvatarPicture(avatarUrl);
+  const avatarUrl = ownerName
+    ? `${getBaseApiReact()}/arbitrary/THUMBNAIL/${ownerName}/qortal_group_avatar_${groupId}?async=true`
+    : undefined;
 
   const updateActionState = useCallback(
     (nextState: 'idle' | 'joined' | 'pending') => {
@@ -400,7 +396,7 @@ function InviteCard({ groupId }: { groupId: string }) {
               onError: () => setAvatarLoaded(false),
               onLoad: () => setAvatarLoaded(true),
             }}
-            src={avatarSrc}
+            src={avatarUrl}
             sx={{
               backgroundColor: 'action.hover',
               border: 0,
@@ -412,7 +408,7 @@ function InviteCard({ groupId }: { groupId: string }) {
               width: 77,
             }}
           >
-            {!avatarLoaded || !avatarSrc ? (
+            {!avatarLoaded ? (
               <Box
                 alt=""
                 aria-hidden

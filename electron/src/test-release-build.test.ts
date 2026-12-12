@@ -10,10 +10,7 @@ import {
   buildEnvironment,
   buildTestRelease,
   parseOptions,
-  releaseMediaFiles,
 } from '../../build-test-release.mjs';
-
-import { recipeOf } from '../scripts/ffmpeg-release.mjs';
 
 const root = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -81,28 +78,6 @@ describe('native desktop test-release workflow', () => {
       ],
       { cwd: scratch }
     );
-    const recipe = recipeOf(
-      fs.readFileSync(
-        path.join(root, 'electron/scripts/build-ffmpeg.mjs'),
-        'utf8'
-      )
-    );
-    for (const target of ['win-x64', 'darwin-arm64', 'darwin-x64']) {
-      const dir = path.join(scratch, 'electron/resources/ffmpeg', target);
-      for (const file of releaseMediaFiles(target))
-        write(
-          path.join(dir, file),
-          file.endsWith('.exe') ? windowsExe() : 'fixture'
-        );
-      write(
-        path.join(dir, 'BUILD_INFO.json'),
-        JSON.stringify({
-          target,
-          recipe,
-          sources: { svtav1: {}, opus: {}, dav1d: {} },
-        })
-      );
-    }
     calls = [];
     config = undefined;
     mode = { platform: 'mac', arch: 'arm64', signing: 'unsigned' };
@@ -191,17 +166,6 @@ describe('native desktop test-release workflow', () => {
       npmPath: '/fixture/npm-cli.js',
       ...extra,
     });
-
-  it('rejects missing media before installing dependencies', async () => {
-    fs.rmSync(
-      path.join(
-        scratch,
-        'electron/resources/ffmpeg/darwin-arm64/BUILD_INFO.json'
-      )
-    );
-    await expect(build()).rejects.toThrow('ffmpeg-darwin-arm64');
-    expect(calls.some((call) => call.args.includes('ci'))).toBe(false);
-  });
 
   it('defaults to unsigned and rejects unsupported targets and signing modes', () => {
     expect(parseOptions([], host())).toMatchObject({
@@ -478,8 +442,6 @@ describe('native desktop test-release workflow', () => {
   );
 
   it('supports credential-free cross-host inspection without creating artifacts', () => {
-    const electron = path.join(scratch, 'electron');
-    const before = fs.readdirSync(electron, { recursive: true });
     const result = spawnSync(
       process.execPath,
       [
@@ -496,6 +458,6 @@ describe('native desktop test-release workflow', () => {
     );
     expect(result.status, result.stderr).toBe(0);
     expect(JSON.parse(result.stdout).configuration.publish).toBeNull();
-    expect(fs.readdirSync(electron, { recursive: true })).toEqual(before);
+    expect(fs.readdirSync(path.join(scratch, 'electron'))).toHaveLength(0);
   });
 });

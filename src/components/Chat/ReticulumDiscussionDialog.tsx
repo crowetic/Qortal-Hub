@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import type { Editor } from '@tiptap/core';
 import {
@@ -17,39 +17,16 @@ import ForumRoundedIcon from '@mui/icons-material/ForumRounded';
 import ImageRoundedIcon from '@mui/icons-material/ImageRounded';
 import InsertDriveFileRoundedIcon from '@mui/icons-material/InsertDriveFileRounded';
 import SendRoundedIcon from '@mui/icons-material/SendRounded';
-import { throttle } from 'lodash';
-import {
-  GROUP_MESSAGE_LIMIT_WARNING,
-  MAX_SIZE_MESSAGE,
-} from '../../constants/constants';
-import {
-  type ChatDocNode,
-  type SplitChatDocumentError,
-  chatDocumentToHtml,
-  jsonPayloadFits,
-  splitChatDocument,
-  utf8ByteLength,
-} from '../../utils/chat/splitLongMessage';
-import { getComposerSizeLine } from './composerSizeLine';
+import { MAX_SIZE_MESSAGE } from '../../constants/constants';
 import Tiptap, { type MentionSuggestionItem } from './TipTap';
 import { normalizeExactReticulumMentions } from './reticulumMentionNormalization';
 import { MessageItem } from './MessageItem';
-import { reticulumItemE2eScope, reticulumItemPayloadState } from './ChatList';
 import type { ReticulumChannelLinkAccess } from './MessageDisplay';
 import { ReticulumGifCompressionStatus } from './ReticulumGifCompressionStatus';
 import { ReticulumMessageExpiryButton } from './ReticulumMessageExpiryButton';
-import {
-  loadReticulumMessageExpiryPreference,
-  resolveReticulumPreferredMessageExpiryDurationMs,
-  saveReticulumMessageExpiryPreference,
-} from './reticulumMessageExpiry';
+import { resolveReticulumPreferredMessageExpiryDurationMs } from './reticulumMessageExpiry';
 import { ReactionPicker } from '../ReactionPicker';
 import { MessageSizeLimitLip } from './MessageSizeLimitLip';
-import { AdminsOnlyBadge } from './AdminsOnlyBadge';
-import { GroupE2eComposerNotice } from './GroupE2eComposerNotice';
-import { GroupE2eNotCoveredPanel } from './GroupE2eNotCoveredPanel';
-import type { ThreadReplyE2e } from './groupE2eUi';
-import { plainBytesWithin } from './groupE2eSend';
 
 const RETICULUM_BLUE = '#2563eb';
 
@@ -67,126 +44,15 @@ export type ReticulumDiscussionFile = {
 };
 
 export type ReticulumDiscussionDraft = {
-  expiryDurationMs?: number | null;
+  expiryDurationMs?: number;
   htmlContent: string;
   messageText: Record<string, unknown>;
 };
 
-/**
- * The thread composer's size of a reply document: the larger of its own rule
- * (JSON.stringify length + 300) and the UTF-8 bytes of that JSON, which the
- * parent's send handler refuses above MAX_SIZE_MESSAGE. For ASCII text this is
- * exactly the old `JSON.stringify(json).length + 300`, so every reply that
- * went out as one message before still does, unchanged.
- */
-export const reticulumDiscussionPayloadSize = (doc: unknown): number => {
-  const json = JSON.stringify(doc) ?? '';
-  return Math.max(json.length + 300, utf8ByteLength(json));
-};
-
-// Parts are cut by the stricter byte rule of the group composer (UTF-8 bytes
-// + 300), which also satisfies both checks above. `maxBytes` is below the
-// limit when replies are sealed: each part must still fit as an envelope.
-const fitsReticulumDiscussionPart = (maxBytes: number) =>
-  jsonPayloadFits(maxBytes);
-
-export type ReticulumDiscussionSplitPlan = {
-  /** How many replies the over-limit text goes out as; null within limit. */
-  splitParts: number | null;
-  /** Why the over-limit text cannot be sent, even split. */
-  splitError: SplitChatDocumentError | null;
-};
-
-const NO_SPLIT_PLAN: ReticulumDiscussionSplitPlan = {
-  splitParts: null,
-  splitError: null,
-};
-
-/** How the composer text will be sent, for the size notice. */
-export const planReticulumDiscussionSplit = (
-  doc: Record<string, unknown>,
-  maxBytes: number = MAX_SIZE_MESSAGE
-): ReticulumDiscussionSplitPlan => {
-  if (reticulumDiscussionPayloadSize(doc) <= maxBytes) {
-    return NO_SPLIT_PLAN;
-  }
-  const result = splitChatDocument(
-    doc as ChatDocNode,
-    fitsReticulumDiscussionPart(maxBytes)
-  );
-  return result.error
-    ? { splitParts: null, splitError: result.error }
-    : { splitParts: result.parts.length, splitError: null };
-};
-
-export type ReticulumDiscussionDraftPlan =
-  | { drafts: ReticulumDiscussionDraft[]; error?: undefined }
-  | { drafts?: undefined; error: SplitChatDocumentError };
-
-/**
- * The thread replies one composer text is sent as. Within the limit it is the
- * single draft it always was (the same JSON object and the editor's own HTML).
- * A longer text becomes one draft per part, in order, each with the HTML of
- * its own part (so the parent resolves its mentions from that part alone) and
- * the same expiry.
- */
-export const planReticulumDiscussionDrafts = ({
-  expiryDurationMs,
-  htmlContent,
-  maxBytes = MAX_SIZE_MESSAGE,
-  messageText,
-  partToHtml,
-}: ReticulumDiscussionDraft & {
-  /** The largest plain part (below the limit when replies are sealed). */
-  maxBytes?: number;
-  /** The HTML editor.getHTML() would give for a part. */
-  partToHtml: (part: ChatDocNode) => string;
-}): ReticulumDiscussionDraftPlan => {
-  if (reticulumDiscussionPayloadSize(messageText) <= maxBytes) {
-    return { drafts: [{ expiryDurationMs, htmlContent, messageText }] };
-  }
-  const result = splitChatDocument(
-    messageText as ChatDocNode,
-    fitsReticulumDiscussionPart(maxBytes)
-  );
-  if (result.error) return { error: result.error };
-  return {
-    drafts: result.parts.map((part) => ({
-      expiryDurationMs,
-      htmlContent: partToHtml(part),
-      messageText: part as Record<string, unknown>,
-    })),
-  };
-};
-
-/** The drafts not sent yet, as one composer document. */
-export const mergeReticulumDiscussionDrafts = (
-  drafts: ReticulumDiscussionDraft[]
-): ChatDocNode => ({
-  type: 'doc',
-  content: drafts.flatMap((draft) =>
-    Array.isArray(draft.messageText?.content)
-      ? (draft.messageText.content as ChatDocNode[])
-      : []
-  ),
-});
-
-/** Least time between two split plans while the text stays over the limit. */
-const SPLIT_PLAN_THROTTLE_MS = 300;
-
 type ReticulumDiscussionDialogProps = {
   canWrite: boolean;
   channelExpiryDurationMs?: number;
-  channelId: string;
   compressingGif: boolean;
-  /**
-   * The reply's encryption state in a group that encrypts, worked out with
-   * the root's scope (groupE2eUi.threadReplyE2eState): a wait shows its
-   * notice with its action and keeps the reply (Send refused), a member the
-   * group key leaves out gets the not-covered panel in place of the reply
-   * box, and an admins-only reply says so. None: nothing to show.
-   */
-  e2e?: ThreadReplyE2e | null;
   files: ReticulumDiscussionFile[];
   loading: boolean;
   membersWithNames: unknown[];
@@ -194,13 +60,10 @@ type ReticulumDiscussionDialogProps = {
   messages: any[];
   myAddress: string;
   onClose: () => void;
+  onPreferredExpiryChange: (durationMs: number | undefined) => void;
   onRemoveFile: (index: number) => void;
   onSelectFiles: (files: File[]) => void | Promise<void>;
-  /**
-   * Sends the replies in order, the thread's files with the first, and stops
-   * at the first that fails; resolves to how many were sent.
-   */
-  onSend: (drafts: ReticulumDiscussionDraft[]) => Promise<number>;
+  onSend: (draft: ReticulumDiscussionDraft) => Promise<boolean>;
   onTypingChange: (active: boolean) => void;
   open: boolean;
   replyCount: number;
@@ -215,23 +78,14 @@ type ReticulumDiscussionDialogProps = {
   >;
   reticulumChannelLinkAccess?: ReticulumChannelLinkAccess;
   preparingFile: boolean;
+  preferredExpiryDurationMs?: number;
   selectedGroup: number | string;
-  /**
-   * The bytes a reply of `plainBytes` takes once sent (the envelope when it
-   * would be sealed), for the size meter and the send check; plain without.
-   */
-  sentBytes?: (
-    plainBytes: number,
-    expiryDurationMs: number | null | undefined
-  ) => number;
 };
 
 export const ReticulumDiscussionDialog = ({
   canWrite,
   channelExpiryDurationMs,
-  channelId,
   compressingGif,
-  e2e = null,
   files,
   loading,
   membersWithNames,
@@ -239,6 +93,7 @@ export const ReticulumDiscussionDialog = ({
   messages,
   myAddress,
   onClose,
+  onPreferredExpiryChange,
   onRemoveFile,
   onSelectFiles,
   onSend,
@@ -253,64 +108,20 @@ export const ReticulumDiscussionDialog = ({
   reticulumMentionUsers,
   reticulumChannelLinkAccess,
   preparingFile,
+  preferredExpiryDurationMs,
   selectedGroup,
-  sentBytes,
 }: ReticulumDiscussionDialogProps) => {
   const theme = useTheme();
-  const { t } = useTranslation(['core', 'group', 'reticulum']);
-  const e2eSendBlocked = e2e?.sendBlocked === true;
-  const e2eShowsNotCoveredPanel = e2e?.showsNotCoveredPanel === true;
+  const { t } = useTranslation(['core', 'reticulum']);
   const [editor, setEditor] = useState<Editor | null>(null);
   const [expiryDurationMs, setExpiryDurationMs] = useState<
-    number | null | undefined
+    number | undefined
   >();
   const [formattingResetKey, setFormattingResetKey] = useState(0);
   const [focused, setFocused] = useState(false);
   const [messageSize, setMessageSize] = useState(0);
   const [messageSizeLimitShakeKey, setMessageSizeLimitShakeKey] = useState(0);
-  const [splitPlan, setSplitPlan] =
-    useState<ReticulumDiscussionSplitPlan>(NO_SPLIT_PLAN);
   const [sending, setSending] = useState(false);
-  // A reply sent as several messages locks the composer until the last part.
-  const [sendingSplit, setSendingSplit] = useState(false);
-  // What a reply of `plainBytes` takes once sent (the envelope when it would
-  // be sealed), and the largest plain reply that fits once sent: a long
-  // text's parts are cut to it.
-  const sentSize = (plainBytes: number) =>
-    sentBytes ? sentBytes(plainBytes, expiryDurationMs) : plainBytes;
-  const plainBudget = plainBytesWithin(sentSize, MAX_SIZE_MESSAGE);
-  const sizingRef = useRef({ plainBudget, sentSize });
-  sizingRef.current = { plainBudget, sentSize };
-  const openRef = useRef(open);
-  openRef.current = open;
-  // Over the limit, how many replies the text would go out as.
-  const planSplitLater = useMemo(
-    () =>
-      throttle((nextEditor: Editor) => {
-        if (nextEditor.isDestroyed) return;
-        setSplitPlan(
-          planReticulumDiscussionSplit(
-            nextEditor.getJSON() as Record<string, unknown>,
-            sizingRef.current.plainBudget
-          )
-        );
-      }, SPLIT_PLAN_THROTTLE_MS),
-    []
-  );
-  useEffect(() => () => planSplitLater.cancel(), [planSplitLater]);
-  const measureComposer = useCallback(
-    (nextEditor: Editor) => {
-      const size = reticulumDiscussionPayloadSize(nextEditor.getJSON());
-      setMessageSize(sizingRef.current.sentSize(size));
-      if (size > sizingRef.current.plainBudget) {
-        planSplitLater(nextEditor);
-      } else {
-        planSplitLater.cancel();
-        setSplitPlan(NO_SPLIT_PLAN);
-      }
-    },
-    [planSplitLater]
-  );
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const rootMessage = messages[0] || null;
   const messageById = useMemo(
@@ -334,43 +145,16 @@ export const ReticulumDiscussionDialog = ({
       editor?.commands.clearContent();
       setExpiryDurationMs(undefined);
       setMessageSize(0);
-      planSplitLater.cancel();
-      setSplitPlan(NO_SPLIT_PLAN);
       setFormattingResetKey((key) => key + 1);
       return;
     }
-    const preferred = loadReticulumMessageExpiryPreference(
-      myAddress,
-      selectedGroup,
-      channelId
-    );
     setExpiryDurationMs(
       resolveReticulumPreferredMessageExpiryDurationMs(
-        preferred,
+        preferredExpiryDurationMs,
         channelExpiryDurationMs
       )
     );
-  }, [
-    channelExpiryDurationMs,
-    channelId,
-    editor,
-    myAddress,
-    open,
-    selectedGroup,
-  ]);
-
-  const handleExpiryChange = useCallback(
-    (durationMs: number | null | undefined) => {
-      saveReticulumMessageExpiryPreference(
-        myAddress,
-        selectedGroup,
-        durationMs,
-        channelId
-      );
-      setExpiryDurationMs(durationMs);
-    },
-    [myAddress, selectedGroup, channelId]
-  );
+  }, [channelExpiryDurationMs, editor, open, preferredExpiryDurationMs]);
 
   useEffect(() => {
     if (!open || messages.length === 0) return;
@@ -381,9 +165,6 @@ export const ReticulumDiscussionDialog = ({
 
   const send = async () => {
     if (!canWrite || !editor || sending || preparingFile || loading) return;
-    // A reply that would wait isn't sent: the notice says why, and the reply
-    // stays in the box.
-    if (e2eSendBlocked) return;
     const normalizedMentions = normalizeExactReticulumMentions(
       editor.getJSON() as Record<string, unknown>,
       mentionSuggestions
@@ -395,84 +176,40 @@ export const ReticulumDiscussionDialog = ({
     const hasText = Boolean(editor.getText().trim());
     if (!hasText && files.length === 0) return;
     const messageText = editor.getJSON() as Record<string, unknown>;
-    // Over the limit (once sent: a sealed reply counts its envelope), the
-    // text goes out as several replies in the thread.
-    const plan = planReticulumDiscussionDrafts({
-      expiryDurationMs,
-      htmlContent,
-      maxBytes: plainBudget,
-      messageText,
-      partToHtml: (part) => chatDocumentToHtml(part, editor.schema),
-    });
-    if (plan.error) {
-      planSplitLater.cancel();
-      setMessageSize(sentSize(reticulumDiscussionPayloadSize(messageText)));
-      setSplitPlan({ splitParts: null, splitError: plan.error });
+    const payloadSize = JSON.stringify(messageText).length + 300;
+    if (payloadSize > MAX_SIZE_MESSAGE) {
       setMessageSizeLimitShakeKey((key) => key + 1);
       return;
     }
-    const splitReply = plan.drafts.length > 1;
     setSending(true);
-    if (splitReply) {
-      // Sending every part takes a while, and nothing typed or attached
-      // meanwhile would survive the clear (or the rest put back) at the end.
-      setSendingSplit(true);
-      editor.setEditable(false, false);
-    }
     try {
-      const sent = await onSend(plan.drafts);
-      // The thread may have closed meanwhile: its composer was emptied then.
-      const composerKept = openRef.current && !editor.isDestroyed;
-      if (!composerKept) return;
-      if (sent === plan.drafts.length) {
+      if (
+        await onSend({
+          expiryDurationMs,
+          htmlContent,
+          messageText,
+        })
+      ) {
         editor.commands.clearContent();
         setExpiryDurationMs(
           resolveReticulumPreferredMessageExpiryDurationMs(
-            loadReticulumMessageExpiryPreference(
-              myAddress,
-              selectedGroup,
-              channelId
-            ),
+            preferredExpiryDurationMs,
             channelExpiryDurationMs
           )
         );
         setMessageSize(0);
-        planSplitLater.cancel();
-        setSplitPlan(NO_SPLIT_PLAN);
         setFormattingResetKey((key) => key + 1);
-      } else if (sent > 0) {
-        // Some parts went out: keep only the rest, so sending again does not
-        // repeat them.
-        editor.commands.setContent(
-          mergeReticulumDiscussionDrafts(plan.drafts.slice(sent)),
-          false
-        );
-        measureComposer(editor);
       }
     } finally {
-      if (splitReply) {
-        if (!editor.isDestroyed) editor.setEditable(true, false);
-        setSendingSplit(false);
-      }
       setSending(false);
     }
   };
 
-  const composerSizeLine =
-    messageSize > GROUP_MESSAGE_LIMIT_WARNING
-      ? getComposerSizeLine({
-          maximum: MAX_SIZE_MESSAGE,
-          size: messageSize,
-          splitError: splitPlan.splitError,
-          splitParts: splitPlan.splitParts,
-        })
-      : null;
   const closeDisabled = sending || preparingFile;
   const sendDisabled =
     loading ||
     !canWrite ||
     closeDisabled ||
-    e2eSendBlocked ||
     (!editor?.getText().trim() && files.length === 0);
 
   return (
@@ -697,13 +434,6 @@ export const ReticulumDiscussionDialog = ({
                     <MessageItem
                       handleReaction={() => undefined}
                       isLast={index === messages.length - 1}
-                      // The encryption marks, as in the channel's list: the
-                      // "Admins only" badge, "Not encrypted" on a plain
-                      // message in a group that encrypts, and the waiting
-                      // and can't-open placeholders.
-                      isNotEncrypted={message?.isNotEncrypted === true}
-                      e2eScope={reticulumItemE2eScope(message)}
-                      payloadState={reticulumItemPayloadState(message)}
                       isPrivate={false}
                       isTemp={false}
                       isUpdating={false}
@@ -769,8 +499,6 @@ export const ReticulumDiscussionDialog = ({
             maximum={MAX_SIZE_MESSAGE}
             shakeKey={messageSizeLimitShakeKey}
             size={messageSize}
-            splitError={splitPlan.splitError}
-            splitParts={splitPlan.splitParts}
           />
         </Box>
         {(files.length > 0 || preparingFile) && (
@@ -860,24 +588,10 @@ export const ReticulumDiscussionDialog = ({
           </Box>
         )}
 
-        {e2e && e2e.waitReason !== null && !e2eShowsNotCoveredPanel && (
-          <GroupE2eComposerNotice
-            groupId={e2e.groupId}
-            isAdmin={e2e.isAdmin}
-            onRetry={e2e.onRetry}
-            reason={e2e.waitReason}
-            scope={e2e.scope}
-          />
-        )}
-        {e2e && e2eShowsNotCoveredPanel && (
-          // Not in the group key yet: no key to write with, so the reply box
-          // waits here; it comes back when the key arrives.
-          <GroupE2eNotCoveredPanel groupId={e2e.groupId} />
-        )}
         <Box
           sx={{
             alignItems: 'center',
-            display: e2eShowsNotCoveredPanel ? 'none' : 'flex',
+            display: 'flex',
             gap: 1,
             minHeight: 44,
           }}
@@ -885,31 +599,24 @@ export const ReticulumDiscussionDialog = ({
           <Tiptap
             collapseFormattingTraySignal={formattingResetKey}
             compactChat
-            disableEnter={
-              !canWrite || loading || closeDisabled || e2eSendBlocked
-            }
+            disableEnter={!canWrite || loading || closeDisabled}
             enableMentions
-            insertFiles={sendingSplit ? undefined : onSelectFiles}
+            insertFiles={onSelectFiles}
             isChat
             isFocusedParent={focused}
             membersWithNames={membersWithNames}
             mentionSuggestions={mentionSuggestions}
             onContentUpdate={(nextEditor) => {
-              measureComposer(nextEditor);
+              setMessageSize(JSON.stringify(nextEditor.getJSON()).length + 300);
               onTypingChange(Boolean(nextEditor.getText().trim()));
             }}
             onEnter={send}
-            placeholder={
-              e2e?.adminsOnly
-                ? t('group:chat_e2e.composer_admins_only')
-                : t('reticulum:discussion.reply_placeholder', {
-                    postProcess: 'capitalizeFirstChar',
-                  })
-            }
+            placeholder={t('reticulum:discussion.reply_placeholder', {
+              postProcess: 'capitalizeFirstChar',
+            })}
             setEditorRef={setEditor}
             setIsFocusedParent={setFocused}
           />
-          {e2e?.adminsOnly && <AdminsOnlyBadge variant="chip" />}
           <Tooltip
             title={t('reticulum:discussion.choose_emoji', {
               postProcess: 'capitalizeFirstChar',
@@ -950,7 +657,9 @@ export const ReticulumDiscussionDialog = ({
               disabledReason={t('reticulum:discussion.wait_until_ready', {
                 postProcess: 'capitalizeFirstChar',
               })}
-              onChange={handleExpiryChange}
+              onChange={setExpiryDurationMs}
+              onPreferredExpiryChange={onPreferredExpiryChange}
+              preferredExpiryDurationMs={preferredExpiryDurationMs}
               segmented
               value={expiryDurationMs}
             />
@@ -993,21 +702,19 @@ export const ReticulumDiscussionDialog = ({
             Only group admins can write in this channel.
           </Typography>
         )}
-        {composerSizeLine && (
+        {messageSize >= 3200 && (
           <Typography
             sx={{
               color:
-                composerSizeLine.tone === 'error'
+                messageSize > MAX_SIZE_MESSAGE
                   ? 'error.main'
-                  : composerSizeLine.tone === 'notice'
-                    ? 'primary.main'
-                    : 'text.secondary',
+                  : 'text.secondary',
               fontSize: 11,
               mt: 0.5,
               pl: 0.5,
             }}
           >
-            {t(composerSizeLine.key, composerSizeLine.options)}
+            {messageSize} / {MAX_SIZE_MESSAGE} bytes
           </Typography>
         )}
       </Box>

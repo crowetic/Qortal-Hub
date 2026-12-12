@@ -352,7 +352,7 @@ export const ListOfGroupPromotions = ({
                   {
                     ...response,
                     type: 'joined-group',
-                    label: t('group:message.success.group_join_name', {
+                    label: t('group:message.success.group_join_label', {
                       group_name: group?.groupName,
                       postProcess: 'capitalizeFirstChar',
                     }),

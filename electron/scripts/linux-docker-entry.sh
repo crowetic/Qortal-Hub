@@ -25,7 +25,6 @@ restore_host_ownership() {
     "${REPO_ROOT}/electron/resources/__pycache__"
     "${REPO_ROOT}/electron/resources/private-transport"
     "${REPO_ROOT}/electron/resources/reticulum"
-    "${REPO_ROOT}/electron/resources/ffmpeg"
   )
   local existing_paths=()
   local generated_path
@@ -70,18 +69,10 @@ esac
 
 cd "${REPO_ROOT}"
 
-npm ci --no-audit --no-fund
+npm ci
 
 cd electron
-# node-llama-cpp falls back to a source build on Bullseye and requests
-# almost every host CPU, even when Docker has far less memory. Limit
-# Ninja compile jobs for this install without changing the host toolchain.
-mkdir -p .build
-cat > .build/desktop.cmake <<'CMAKE'
-set(CMAKE_JOB_POOLS "desktop_compile=3" CACHE STRING "")
-set(CMAKE_JOB_POOL_COMPILE desktop_compile CACHE STRING "")
-CMAKE
-CMAKE_TOOLCHAIN_FILE="$PWD/.build/desktop.cmake" npm ci --no-audit --no-fund
+npm ci
 npx --no-install install-electron
 
 # A desktop build always starts with a fresh standard renderer and compiled main
@@ -168,16 +159,6 @@ npm run bundle:reticulum
 verify_glibc_baseline resources/reticulum/rnsd "Frozen rnsd"
 verify_glibc_baseline resources/reticulum/presence_bridge "Frozen presence bridge"
 
-# The Video publisher's ffmpeg and ffprobe, always built here (static, with
-# this image's glibc and zlib inside, named in their NOTICE.txt), with the
-# image's nasm, pkg-config, cmake, meson, ninja and zlib. --release stops
-# when the AV1 parts can't be built.
-echo "Building ffmpeg for Linux ${BUILD_ARCH}…"
-npm run build:ffmpeg -- --target "linux-${BUILD_ARCH}" --release --jobs 4
-FFMPEG_DIR="resources/ffmpeg/linux-${BUILD_ARCH}"
-verify_glibc_baseline "${FFMPEG_DIR}/ffmpeg" "Bundled ffmpeg"
-verify_glibc_baseline "${FFMPEG_DIR}/ffprobe" "Bundled ffprobe"
-
 # Snap/rpm are painful inside Docker; AppImage + deb cover most sharing.
 # Use one -c file only: electron-builder merges multiple -c paths incorrectly
 # (only the last path wins as extends), which dropped files/build/** and broke packaging.
@@ -203,14 +184,6 @@ if [[ ! -f "${PACKAGED_BETTER_SQLITE3}" ]]; then
   exit 1
 fi
 verify_glibc_baseline "${PACKAGED_BETTER_SQLITE3}" "Packaged better-sqlite3"
-
-for program in ffmpeg ffprobe; do
-  PACKAGED_PROGRAM="${UNPACKED_DIR}/resources/ffmpeg/linux-${BUILD_ARCH}/${program}"
-  if [[ ! -x "${PACKAGED_PROGRAM}" ]]; then
-    echo "Packaged ${program} was not found at ${PACKAGED_PROGRAM}" >&2
-    exit 1
-  fi
-done
 
 node scripts/write-desktop-build-receipt.mjs
 echo "Artifacts: electron/dist/ (installers + latest-linux.yml + *.blockmap for auto-update)"

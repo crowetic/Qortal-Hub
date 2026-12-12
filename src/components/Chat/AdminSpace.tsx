@@ -2,7 +2,6 @@ import { useAtomValue } from 'jotai';
 import { balanceAtom } from '../../atoms/global';
 import { Box, Typography } from '@mui/material';
 import { AdminSpaceInner } from './AdminSpaceInner';
-import { PublicGroupKeysGate } from './PublicGroupKeysGate';
 import { useTranslation } from 'react-i18next';
 
 export const AdminSpace = ({
@@ -11,8 +10,6 @@ export const AdminSpace = ({
   isAdmin,
   hide,
   isOwner,
-  // null while the group's privacy is still unknown: the key sections show.
-  isPrivate = null,
 }) => {
   const balance = useAtomValue(balanceAtom);
   const { t } = useTranslation(['auth', 'core', 'group', 'question']);
@@ -50,15 +47,13 @@ export const AdminSpace = ({
       )}
 
       {isAdmin && (
-        <PublicGroupKeysGate key={selectedGroup} isPrivate={isPrivate}>
-          <AdminSpaceInner
-            key={selectedGroup}
-            adminsWithNames={adminsWithNames}
-            selectedGroup={selectedGroup}
-            balance={balance}
-            isOwner={isOwner}
-          />
-        </PublicGroupKeysGate>
+        <AdminSpaceInner
+          key={selectedGroup}
+          adminsWithNames={adminsWithNames}
+          selectedGroup={selectedGroup}
+          balance={balance}
+          isOwner={isOwner}
+        />
       )}
     </Box>
   );

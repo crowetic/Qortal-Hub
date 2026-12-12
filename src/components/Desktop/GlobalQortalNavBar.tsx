@@ -1,12 +1,4 @@
-import {
-  lazy,
-  Suspense,
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Avatar,
   Box,
@@ -20,7 +12,6 @@ import {
   useTheme,
 } from '@mui/material';
 import { alpha } from '@mui/material/styles';
-import useAutocomplete from '@mui/material/useAutocomplete';
 import SearchIcon from '@mui/icons-material/Search';
 import ArrowOutwardIcon from '@mui/icons-material/ArrowOutward';
 import RefreshIcon from '@mui/icons-material/Refresh';
@@ -32,18 +23,17 @@ import LogoutRoundedIcon from '@mui/icons-material/LogoutRounded';
 import LockRoundedIcon from '@mui/icons-material/LockRounded';
 import PersonRoundedIcon from '@mui/icons-material/PersonRounded';
 import SendRoundedIcon from '@mui/icons-material/SendRounded';
-import SettingsRoundedIcon from '@mui/icons-material/SettingsRounded';
 import { useAtomValue, useSetAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import { motion } from 'framer-motion';
-import { extractComponents } from '../../utils/qortalLink/parseQortalLink';
+import { extractComponents } from '../Chat/MessageDisplay';
 import {
-  appsSubPageCanGoBackAtom,
   balanceAtom,
   infoSnackGlobalAtom,
   navigationControllerAtom,
   openSnackGlobalAtom,
   qortBalanceLoadingAtom,
+  settingsLocalLastUpdatedAtom,
   sortablePinnedAppsAtom,
   txListAtom,
   userInfoAtom,
@@ -54,15 +44,8 @@ import {
   unsubscribeFromEvent,
 } from '../../utils/events';
 import { QORTAL_PROTOCOL } from '../../constants/constants';
-import { useNameSearch } from '../../hooks/useNameSearch';
-import type { PinnedApp } from '../../utils/pinnedAppsSettings';
-import {
-  isPinnedApp,
-  pinnedAppOfTab,
-  useTogglePinnedApp,
-} from '../../hooks/usePinnedApps';
-import { appPageLinkFor } from '../Apps/AppPage/appPageLink';
-import { openQortalLink } from '../../utils/qortalLink/openQortalLink';
+import { parseQortalUseGroupLink } from '../../utils/qortalGroupLinks';
+import { openQortalUseGroupLink } from '../../utils/openQortalUseGroupLink';
 import { getBaseApiReactForAvatar } from '../../utils/globalApi';
 import { formatQortAmount } from '../../utils/numberFunctions';
 import {
@@ -76,60 +59,10 @@ import {
 import { QMailStatus } from '../QMailStatus';
 import { GeneralNotifications } from '../GeneralNotifications';
 import { TaskManager } from '../TaskManager/TaskManager';
-import { taskWindowOpenAtom } from '../TaskManager/taskWindowState';
-import { useSentTransactions } from '../TaskManager/useSentTransactions';
 import { GlobalActions } from '../GlobalActions/GlobalActions';
 import { SubscriptionsStatus } from './SubscriptionsStatus';
-import { AccountNamesSection } from './AccountNamesSection';
-import { useAccountNames, useChosenName } from '../../hooks/useAccountNames';
 import { AppBookmarksButton } from '../Apps/AppBookmarks';
-import { AppBudgetsButton } from '../AppBudgets/AppBudgetsButton';
-import { budgetAppFrom } from '../../qortal/appBudgets';
-import { useOpenLauncherPin } from '../Apps/AppsLauncher/LauncherPinTile';
-import { useLauncherBookmarks } from '../Apps/AppsLauncher/useLauncherBookmarks';
-import { resourceIdentifierKey } from '../Apps/resourceIdentifier';
-import {
-  allQappsAtom,
-  availableQappsAtom,
-  shownAppPageAtom,
-} from '../../atoms/appsAtoms';
-import {
-  AppSearchSuggestions,
-  type SuggestionGroup,
-} from './AppSearchSuggestions';
-import {
-  type AppOpenCounts,
-  readAppOpenCounts,
-  recordAppOpen,
-} from './appOpenCounts';
-import { exactAppNameMatch, type SearchableApp } from './appSearchSuggestions';
-import { HubZoomButton } from './HubZoomButton';
-import { useHubZoom } from './useHubZoom';
-import {
-  buildOmniboxOptions,
-  findPrivateAppTab,
-  isInternalTab,
-  isPrivateAppTab,
-  NAME_SEARCH_DELAY_MS,
-  NAME_SEARCH_LIMIT,
-  NAME_SEARCH_MIN_LENGTH,
-  type OmniboxLink,
-  type OmniboxOption,
-  type OmniboxTab,
-  omniboxGroupOf,
-  omniboxOptionKey,
-  omniboxOptionOpenTab,
-  omniboxTabPage,
-  parseOmniboxLink,
-} from './omniboxSuggestions';
-
-// Hub's settings window lives in Home's account card; the account panel opens
-// it on its own, loaded when first asked for.
-const AccountSettingsWindow = lazy(() =>
-  import('../Group/HomeProfileCard').then((module) => ({
-    default: module.HomeProfileCard,
-  }))
-);
+import { saveToLocalStorage } from '../Apps/AppsNavBarDesktop';
 
 export const QORTAL_GROUP_CALL_NAV_SLOT_ID = 'qortal-group-call-nav-slot';
 export const DIRECT_VOICE_CALL_NAV_SLOT_ID = 'direct-voice-call-nav-slot';
@@ -141,14 +74,6 @@ type GlobalQortalNavBarProps = {
 
 /** Hub-owned surfaces in the app tab strip (e.g. Q-Chat), not arbitrary Q-Apps */
 const INTERNAL_TAB_SERVICE = 'INTERNAL';
-
-/** How a suggestion opens: Alt+Enter asks for a new tab. */
-type OpenChoice = { newTab?: boolean };
-
-const NAME_SEARCH_OPTIONS = {
-  delayMs: NAME_SEARCH_DELAY_MS,
-  minLength: NAME_SEARCH_MIN_LENGTH,
-};
 
 type SelectedTab = {
   tabId: string;
@@ -208,8 +133,6 @@ function normalizeQortalInput(value: string) {
   return `${QORTAL_PROTOCOL}${trimmed}`;
 }
 
-const NO_TAB_IDS: readonly string[] = [];
-
 function shortenAddress(address?: string) {
   if (!address) return '';
   if (address.length <= 18) return address;
@@ -219,6 +142,27 @@ function shortenAddress(address?: string) {
 function formatQortBalance(balance: unknown, locale: string) {
   if (typeof balance !== 'number' && typeof balance !== 'string') return '--';
   return formatQortAmount(balance, locale) ?? '--';
+}
+
+function isSamePinnedApp(item: any, candidate: any) {
+  if (!item || !candidate) return false;
+
+  if (candidate?.isPrivate) {
+    const itemProperties = item?.privateAppProperties;
+    const candidateProperties = candidate?.privateAppProperties;
+
+    return (
+      !!item?.isPrivate &&
+      itemProperties?.name === candidateProperties?.name &&
+      itemProperties?.service === candidateProperties?.service &&
+      itemProperties?.identifier === candidateProperties?.identifier
+    );
+  }
+
+  return (
+    item?.name?.toLowerCase() === candidate.name.toLowerCase() &&
+    item?.service?.toUpperCase() === candidate.service
+  );
 }
 
 function AuthenticatedUserAvatar({
@@ -260,7 +204,7 @@ function AuthenticatedUserAvatar({
   );
 }
 
-export function AuthenticatedUserMenu({
+function AuthenticatedUserMenu({
   userInfo,
   balance,
   isBalanceLoading,
@@ -270,11 +214,8 @@ export function AuthenticatedUserMenu({
   tooltipTitle,
   onCopied,
   onCopyFailed,
-  openTabIds = NO_TAB_IDS,
 }: {
   userInfo: NavUserInfo;
-  /** The tabs open in the strip, which may hold an earlier chosen name. */
-  openTabIds?: readonly string[];
   balance: unknown;
   isBalanceLoading: boolean;
   buttonSx: Record<string, any>;
@@ -285,10 +226,9 @@ export function AuthenticatedUserMenu({
   onCopyFailed: () => void;
 }) {
   const theme = useTheme();
-  const { i18n, t } = useTranslation(['core', 'group']);
+  const { i18n, t } = useTranslation(['core']);
   const [anchorEl, setAnchorEl] = useState<HTMLElement | null>(null);
   const [avatarError, setAvatarError] = useState(false);
-  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const {
     color: accountStatusColor,
     label: accountStatusLabel,
@@ -298,31 +238,20 @@ export function AuthenticatedUserMenu({
   const accountStatusOptions = useAccountStatusOptions();
   const address = userInfo?.address || '';
   const primaryName = (userInfo?.name || userInfo?.primaryName || '').trim();
-  // Read at sign-in, so a chosen name the account no longer owns is dropped.
-  const accountNames = useAccountNames(address || null);
-  const chosenName = useChosenName(address || null);
-  // The name Hub uses for the account: chosen in this panel, or the primary.
-  const shownName = chosenName || primaryName;
   const formattedBalance = formatQortBalance(balance, i18n.language);
   const avatarUrl =
-    shownName && !avatarError
+    primaryName && !avatarError
       ? `${getBaseApiReactForAvatar()}/arbitrary/THUMBNAIL/${encodeURIComponent(
-          shownName
+          primaryName
         )}/qortal_avatar?async=true`
       : null;
   const open = Boolean(anchorEl);
   const popoverId = open ? 'authenticated-user-menu' : undefined;
   const isDarkMode = theme.palette.mode === 'dark';
-  const { reload: reloadAccountNames } = accountNames;
 
   useEffect(() => {
     setAvatarError(false);
-  }, [shownName]);
-
-  // Names registered or sold since show when the panel opens.
-  useEffect(() => {
-    if (open) reloadAccountNames();
-  }, [open, reloadAccountNames]);
+  }, [primaryName]);
 
   const handleCopyAddress = useCallback(() => {
     if (!address || !navigator.clipboard?.writeText) {
@@ -338,12 +267,6 @@ export function AuthenticatedUserMenu({
         onCopyFailed();
       });
   }, [address, onCopied, onCopyFailed]);
-
-  const handleOpenSettings = useCallback(() => {
-    setAnchorEl(null);
-    setIsSettingsOpen(true);
-  }, []);
-  const handleSettingsClosed = useCallback(() => setIsSettingsOpen(false), []);
 
   const handleSendQort = useCallback(() => {
     const anchorRect = anchorEl?.getBoundingClientRect();
@@ -428,7 +351,7 @@ export function AuthenticatedUserMenu({
         >
           <AuthenticatedUserAvatar
             avatarUrl={avatarUrl}
-            primaryName={shownName}
+            primaryName={primaryName}
             size={27}
             onAvatarError={() => setAvatarError(true)}
           />
@@ -453,15 +376,15 @@ export function AuthenticatedUserMenu({
 
   return (
     <>
-      {shownName ? (
-        <Tooltip
-          title={tooltipTitle(shownName)}
-          placement="bottom"
-          arrow
-          slotProps={tooltipSlotProps}
-        >
-          {accountButton}
-        </Tooltip>
+      {primaryName ? (
+      <Tooltip
+          title={tooltipTitle(primaryName)}
+        placement="bottom"
+        arrow
+        slotProps={tooltipSlotProps}
+      >
+        {accountButton}
+      </Tooltip>
       ) : (
         accountButton
       )}
@@ -485,8 +408,7 @@ export function AuthenticatedUserMenu({
                 ? '0 18px 42px rgba(0,0,0,0.36)'
                 : '0 18px 42px rgba(15,23,42,0.14)',
               mt: 1,
-              // Taller than a short window with the names listed: it scrolls.
-              overflowX: 'hidden',
+              overflow: 'hidden',
               width: 310,
             },
           },
@@ -523,7 +445,7 @@ export function AuthenticatedUserMenu({
             >
               <AuthenticatedUserAvatar
                 avatarUrl={avatarUrl}
-                primaryName={shownName}
+                primaryName={primaryName}
                 size={54}
                 borderRadius="10px"
                 onAvatarError={() => setAvatarError(true)}
@@ -541,7 +463,7 @@ export function AuthenticatedUserMenu({
                   whiteSpace: 'nowrap',
                 }}
               >
-                {shownName || t('core:message.generic.no_primary_name', {})}
+                {primaryName || t('core:message.generic.no_primary_name', {})}
               </Typography>
               <Typography
                 sx={{
@@ -551,53 +473,12 @@ export function AuthenticatedUserMenu({
                   mt: 0.35,
                 }}
               >
-                {shownName !== primaryName && primaryName
-                  ? t('core:account_names.primary_name_is', {
-                      name: primaryName,
-                    })
-                  : t('core:message.generic.authenticated_account', {
-                      defaultValue: 'Authenticated account',
-                    })}
+                {t('core:message.generic.authenticated_account', {
+                  defaultValue: 'Authenticated account',
+                })}
               </Typography>
             </Box>
-            <Tooltip
-              title={t('group:dashboard.account_settings_tooltip')}
-              placement="bottom"
-            >
-              <IconButton
-                size="small"
-                aria-label={t('group:dashboard.open_account_settings_aria')}
-                onClick={handleOpenSettings}
-                sx={{
-                  alignSelf: 'flex-start',
-                  borderRadius: '9px',
-                  color: theme.palette.text.secondary,
-                  flexShrink: 0,
-                  height: 34,
-                  ml: 'auto',
-                  width: 34,
-                  '&:hover': {
-                    backgroundColor: theme.palette.action.hover,
-                    color: theme.palette.text.primary,
-                  },
-                }}
-              >
-                <SettingsRoundedIcon sx={{ fontSize: 22 }} />
-              </IconButton>
-            </Tooltip>
           </Box>
-
-          {address && (
-            <AccountNamesSection
-              address={address}
-              names={accountNames.names}
-              onRetry={reloadAccountNames}
-              openTabIds={openTabIds}
-              primaryName={primaryName}
-              shownName={shownName}
-              status={accountNames.status}
-            />
-          )}
 
           <Box
             sx={{
@@ -870,14 +751,6 @@ export function AuthenticatedUserMenu({
           </ButtonBase>
         </Box>
       </Popover>
-
-      {isSettingsOpen && (
-        <Suspense fallback={null}>
-          <AccountSettingsWindow
-            settingsOnly={{ onClose: handleSettingsClosed }}
-          />
-        </Suspense>
-      )}
     </>
   );
 }
@@ -888,16 +761,15 @@ export function GlobalQortalNavBar({
 }: GlobalQortalNavBarProps) {
   const theme = useTheme();
   const navigationController = useAtomValue(navigationControllerAtom);
-  const appsSubPageCanGoBack = useAtomValue(appsSubPageCanGoBackAtom);
   const balance = useAtomValue(balanceAtom);
   const qortBalanceLoading = useAtomValue(qortBalanceLoadingAtom);
   const txList = useAtomValue(txListAtom);
-  // Every transaction the node takes from Hub, into the ongoing window.
-  useSentTransactions();
   const userInfo = useAtomValue(userInfoAtom);
   const sortablePinnedApps = useAtomValue(sortablePinnedAppsAtom);
   const setOpenSnackGlobal = useSetAtom(openSnackGlobalAtom);
   const setInfoSnackGlobal = useSetAtom(infoSnackGlobalAtom);
+  const setSortablePinnedApps = useSetAtom(sortablePinnedAppsAtom);
+  const setSettingsLocalLastUpdated = useSetAtom(settingsLocalLastUpdatedAtom);
   const { t } = useTranslation(['core', 'question']);
   const [selectedTab, setSelectedTab] = useState<SelectedTab>(null);
   const [inputValue, setInputValue] = useState('');
@@ -909,20 +781,6 @@ export function GlobalQortalNavBar({
   const lastTabsTokenRef = useRef(0);
   const navClearLockUntilRef = useRef(0);
   const inputElementRef = useRef<HTMLInputElement | null>(null);
-  const searchBoxRef = useRef<HTMLDivElement | null>(null);
-  const availableQapps = useAtomValue(availableQappsAtom);
-  // Hidden from the library too: a name typed in full and pins still open them.
-  const allQapps = useAtomValue(allQappsAtom);
-  // Suggestions are for what the user types, not for the current link.
-  const [isEditingInput, setIsEditingInput] = useState(false);
-  const [appOpenCounts, setAppOpenCounts] = useState<AppOpenCounts>({});
-  // The tabs of the strip, which the suggestions can switch to.
-  const [openTabs, setOpenTabs] = useState<OmniboxTab[]>([]);
-  const openTabIds = useMemo(
-    () => openTabs.map((tab) => String(tab.tabId)),
-    [openTabs]
-  );
-  const openPrivatePin = useOpenLauncherPin();
 
   const setTabsToNav = useCallback((e: CustomEvent) => {
     const nextToken = Number(e.detail?.data?.tabsToken || 0);
@@ -940,8 +798,6 @@ export function GlobalQortalNavBar({
     }
     const nextSelectedTab = e.detail?.data?.selectedTab;
     setSelectedTab(nextSelectedTab ? { ...nextSelectedTab } : null);
-    const nextTabs = e.detail?.data?.tabs;
-    setOpenTabs(Array.isArray(nextTabs) ? nextTabs.filter(Boolean) : []);
   }, []);
 
   useEffect(() => {
@@ -955,7 +811,6 @@ export function GlobalQortalNavBar({
   useEffect(() => {
     const handleClearNavInput = () => {
       setInputValue('');
-      setIsEditingInput(false);
       setIsInputFocused(false);
       isInputFocusedRef.current = false;
       if (inputElementRef.current) {
@@ -970,20 +825,6 @@ export function GlobalQortalNavBar({
     };
   }, []);
 
-  // Ctrl+L (useTabShortcuts): select the field's text so typing replaces it.
-  useEffect(() => {
-    const handleFocusNavInput = () => {
-      inputElementRef.current?.focus();
-      inputElementRef.current?.select();
-    };
-
-    subscribeToEvent('focusNavInput', handleFocusNavInput);
-
-    return () => {
-      unsubscribeFromEvent('focusNavInput', handleFocusNavInput);
-    };
-  }, []);
-
   useEffect(() => {
     const handleForceNavClear = (e: CustomEvent) => {
       const nextToken = Number(e.detail?.data?.tabsToken || 0);
@@ -993,7 +834,6 @@ export function GlobalQortalNavBar({
       navClearLockUntilRef.current = Date.now() + 250;
       setSelectedTab(null);
       setInputValue('');
-      setIsEditingInput(false);
       setIsInputFocused(false);
       isInputFocusedRef.current = false;
       if (inputElementRef.current) {
@@ -1008,25 +848,6 @@ export function GlobalQortalNavBar({
     };
   }, []);
 
-  // How often this account opens each Q-App and website, to rank suggestions.
-  useEffect(() => {
-    const address = userInfo?.address;
-    setAppOpenCounts(readAppOpenCounts(address));
-    if (!address) return undefined;
-
-    const handleAddTab = (e: CustomEvent) => {
-      const data = e.detail?.data;
-      if (!data) return;
-      setAppOpenCounts(recordAppOpen(address, data.service, data.name));
-    };
-
-    subscribeToEvent('addTab', handleAddTab);
-
-    return () => {
-      unsubscribeFromEvent('addTab', handleAddTab);
-    };
-  }, [userInfo?.address]);
-
   const currentNavigation = selectedTab?.tabId
     ? navigationController?.[selectedTab.tabId]
     : null;
@@ -1034,14 +855,6 @@ export function GlobalQortalNavBar({
   const currentLink = useMemo(() => {
     return currentNavigation?.currentLink || '';
   }, [currentNavigation]);
-  // A Q-App's or website's page has a link of its own: the bar shows it, and
-  // copies it, while the page is on screen. Bookmarks and pins stay with tabs.
-  const shownAppPage = useAtomValue(shownAppPageAtom);
-  const shownLink =
-    currentLink ||
-    (desktopViewMode === 'apps' && shownAppPage
-      ? appPageLinkFor(shownAppPage)
-      : '');
   const bookmarkSelectedTab = useMemo(() => {
     const parsedLink = currentLink
       ? extractComponents(normalizeQortalInput(currentLink))
@@ -1055,371 +868,98 @@ export function GlobalQortalNavBar({
       path: parsedLink.path,
     };
   }, [currentLink, selectedTab]);
-  // A private app pins as its tab says; any other app as the page on screen
-  // names it.
-  const pinnedCandidate = useMemo(
-    () =>
-      pinnedAppOfTab(
-        selectedTab?.isPrivate || selectedTab?.privateAppProperties
-          ? selectedTab
-          : bookmarkSelectedTab
-      ),
-    [bookmarkSelectedTab, selectedTab]
-  );
-  const isCurrentAppPinned = useMemo(
-    () => isPinnedApp(sortablePinnedApps, pinnedCandidate),
-    [pinnedCandidate, sortablePinnedApps]
-  );
-  // The Q-App or website on screen, for its budget: not a launcher tab, one
-  // of Hub's own pages or a private app.
-  const budgetApp = useMemo(() => {
-    if (desktopViewMode !== 'apps' || !selectedTab) return null;
-    if (selectedTab.internal || selectedTab.service === INTERNAL_TAB_SERVICE) {
+  const pinnedCandidate = useMemo(() => {
+    if (selectedTab?.isPrivate || selectedTab?.privateAppProperties) {
+      const privateAppProperties = selectedTab?.privateAppProperties || {};
+      const name = privateAppProperties.name || selectedTab?.name;
+      const service = privateAppProperties.service || selectedTab?.service;
+      const identifier =
+        privateAppProperties.identifier || selectedTab?.identifier;
+
+      if (!name || !service || !identifier) {
+        return null;
+      }
+
+      return {
+        isPrivate: true,
+        isPreview: selectedTab.isPreview ?? true,
+        privateAppProperties: {
+          ...privateAppProperties,
+          name,
+          service,
+          identifier,
+        },
+      };
+    }
+
+    if (!bookmarkSelectedTab?.service || !bookmarkSelectedTab?.name) {
       return null;
     }
-    if (selectedTab.isPrivate || selectedTab.privateAppProperties) return null;
-    return budgetAppFrom(selectedTab.service, selectedTab.name);
-  }, [desktopViewMode, selectedTab]);
+    if (
+      bookmarkSelectedTab.internal ||
+      bookmarkSelectedTab.service === INTERNAL_TAB_SERVICE
+    ) {
+      return null;
+    }
+
+    return {
+      name: bookmarkSelectedTab.name,
+      service: bookmarkSelectedTab.service.toUpperCase(),
+    };
+  }, [bookmarkSelectedTab, selectedTab]);
+  const isCurrentAppPinned = useMemo(() => {
+    if (!pinnedCandidate) return false;
+    return !!sortablePinnedApps?.some((item) =>
+      isSamePinnedApp(item, pinnedCandidate)
+    );
+  }, [pinnedCandidate, sortablePinnedApps]);
 
   useEffect(() => {
     if (isInputFocusedRef.current) return;
     if (
       (desktopViewMode === 'apps' || desktopViewMode === 'dev') &&
-      shownLink
+      currentLink
     ) {
-      setInputValue(shownLink);
+      setInputValue(currentLink);
       return;
     }
     setInputValue('');
-  }, [shownLink, desktopViewMode]);
+  }, [currentLink, desktopViewMode]);
 
-  // What the bar shows while nobody types in it: the page on screen.
-  const restingInputValue =
-    (desktopViewMode === 'apps' || desktopViewMode === 'dev') && shownLink
-      ? shownLink
-      : '';
+  const handleOpenInput = useCallback(() => {
+    const trimmed = inputValue.trim();
+    if (!trimmed) return;
 
-  // After a choice the bar stops suggesting and shows the address of what
-  // opens, until the tab's own link arrives.
-  const finishChoice = useCallback(
-    (value?: string | null) => {
-      setIsEditingInput(false);
-      setInputValue(value || restingInputValue);
-      inputElementRef.current?.blur();
-    },
-    [restingInputValue]
-  );
-
-  /**
-   * Opens a Q-App, website or page in a tab. If that resource is open
-   * already, its tab is switched to and shows this page, or the start page
-   * without one (`navigateIfAlreadyOpen`); without an identifier, that is the
-   * name's default resource. With `newTab` (Alt+Enter) it gets a new tab.
-   */
-  const openResource = useCallback(
-    (
-      target: {
-        identifier?: string;
-        name: string;
-        path?: string;
-        service: string;
-      },
-      { newTab = false }: OpenChoice = {}
-    ) => {
-      const data: Record<string, unknown> = {
-        name: target.name,
-        service: target.service.toUpperCase(),
-      };
-      // 'null' or 'default' is the default resource: no identifier.
-      const identifier = resourceIdentifierKey(target.identifier);
-      if (identifier) data.identifier = identifier;
-      if (target.path) data.path = target.path;
-      if (!newTab) data.navigateIfAlreadyOpen = true;
-      executeEvent('addTab', { data });
-      executeEvent('open-apps-mode', {});
-    },
-    []
-  );
-
-  /** Switches to an open tab, the way clicking it in the strip does. */
-  const switchToTab = useCallback((tab: OmniboxTab) => {
-    if (!tab.service) {
-      executeEvent('open-dev-mode', {});
-      executeEvent('setSelectedTab', { data: tab, isDevMode: true });
+    if (parseQortalUseGroupLink(trimmed)) {
+      void openQortalUseGroupLink(trimmed);
       return;
     }
-    executeEvent('open-apps-mode', {});
-    executeEvent('setSelectedTab', { data: tab });
-  }, []);
 
-  const openLink = useCallback(
-    (link: OmniboxLink, choice?: OpenChoice) => {
-      if (link.kind === 'resource') {
-        finishChoice(link.link);
-        openResource(link, choice);
-        return;
-      }
-      // An app's page shows its link here; a group's link opens a window.
-      finishChoice(link.kind === 'page' ? link.link : undefined);
-      void openQortalLink(link);
-    },
-    [finishChoice, openResource]
-  );
-
-  // Text that is no exact name: a link opens, other text searches the library.
-  const handleOpenInput = useCallback(
-    (value: string, choice?: OpenChoice) => {
-      const trimmed = value.trim();
-      if (!trimmed) return;
-
-      const link = parseOmniboxLink(trimmed);
-      if (link) {
-        openLink(link, choice);
-        return;
-      }
-
-      executeEvent('openAppsLibrarySearch', {
-        data: {
-          query: trimmed,
-        },
-      });
-      executeEvent('open-apps-mode', {});
-    },
-    [openLink]
-  );
-
-  const openSearchApp = useCallback(
-    (app: SearchableApp, choice?: OpenChoice) => {
-      const service = app.service.toUpperCase();
-      finishChoice(`${QORTAL_PROTOCOL}${service}/${app.name}`);
-      openResource({ name: app.name, service }, choice);
-    },
-    [finishChoice, openResource]
-  );
-
-  // Enter or the open button: a Q-App or website typed by its exact name opens
-  // it. Anything else works as before: links open, text searches the library.
-  const submitSearchInput = useCallback(
-    (value: string, choice?: OpenChoice) => {
-      const exactApp = exactAppNameMatch(value, allQapps, appOpenCounts);
-      if (exactApp) {
-        openSearchApp(exactApp, choice);
-        return;
-      }
-      handleOpenInput(value, choice);
-    },
-    [allQapps, appOpenCounts, handleOpenInput, openSearchApp]
-  );
-
-  const openTabSuggestion = useCallback(
-    (tab: OmniboxTab, choice: OpenChoice) => {
-      // Alt+Enter: the same Q-App or website in a new tab, at its start page.
-      // Q-Chat and private apps have the one tab only.
-      if (
-        choice.newTab &&
-        tab.service &&
-        tab.name &&
-        !isInternalTab(tab) &&
-        !isPrivateAppTab(tab)
-      ) {
-        const service = tab.service.toUpperCase();
-        finishChoice(`${QORTAL_PROTOCOL}${service}/${tab.name}`);
-        openResource(
-          { identifier: tab.identifier, name: tab.name, service },
-          choice
-        );
-        return;
-      }
-      finishChoice(navigationController?.[tab.tabId]?.currentLink);
-      switchToTab(tab);
-    },
-    [finishChoice, navigationController, openResource, switchToTab]
-  );
-
-  const openPinnedApp = useCallback(
-    (app: PinnedApp, choice: OpenChoice) => {
-      if (!app.isPrivate) {
-        const service = String(app.service).toUpperCase();
-        finishChoice(`${QORTAL_PROTOCOL}${service}/${app.name}`);
-        openResource({ name: String(app.name), service }, choice);
-        return;
-      }
-      finishChoice();
-      // A private app opens from its own copy: a tab showing it is switched
-      // to, else it is downloaded and decrypted again.
-      const openTab = choice.newTab ? null : findPrivateAppTab(openTabs, app);
-      if (openTab) {
-        switchToTab(openTab);
-        return;
-      }
-      void openPrivatePin(app);
-    },
-    [finishChoice, openPrivatePin, openResource, openTabs, switchToTab]
-  );
-
-  const chooseSuggestion = useCallback(
-    (option: OmniboxOption, choice: OpenChoice) => {
-      switch (option.kind) {
-        case 'app':
-          openSearchApp(option.app, choice);
-          return;
-        case 'bookmark': {
-          const { bookmark } = option;
-          finishChoice(bookmark.link);
-          openResource(
-            {
-              identifier: bookmark.identifier,
-              name: bookmark.appName,
-              path: bookmark.path,
-              service: bookmark.service,
-            },
-            choice
-          );
-          return;
-        }
-        case 'link':
-          openLink(option.link, choice);
-          return;
-        case 'name':
-          // The name's Q-App or website, else its owner's profile.
-          if (option.app) {
-            openSearchApp(option.app, choice);
-            return;
-          }
-          finishChoice();
-          executeEvent('openUserLookupDrawer', { addressOrName: option.name });
-          return;
-        case 'pinned':
-          openPinnedApp(option.app, choice);
-          return;
-        case 'tab':
-          openTabSuggestion(option.tab, choice);
-          return;
-        default:
-          handleOpenInput(option.query);
-      }
-    },
-    [
-      finishChoice,
-      handleOpenInput,
-      openLink,
-      openPinnedApp,
-      openResource,
-      openSearchApp,
-      openTabSuggestion,
-    ]
-  );
-
-  // For the buttons on a row whose app is open: its tab, or a new one.
-  const openSuggestionFromButton = useCallback(
-    (option: OmniboxOption, newTab: boolean) =>
-      chooseSuggestion(option, { newTab }),
-    [chooseSuggestion]
-  );
-  const openTabOfSuggestion = useCallback(
-    (option: OmniboxOption) => omniboxOptionOpenTab(option, openTabs),
-    [openTabs]
-  );
-  const tabPageOfSuggestion = useCallback(
-    (tab: OmniboxTab) =>
-      omniboxTabPage(tab, navigationController?.[tab.tabId]?.currentLink),
-    [navigationController]
-  );
-
-  // Names are looked up once typing stops; links are not names.
-  const typedText = inputValue.trim();
-  const { results: nameResults } = useNameSearch(
-    isEditingInput && !/^qortal:\/\//i.test(typedText) ? typedText : '',
-    NAME_SEARCH_LIMIT,
-    NAME_SEARCH_OPTIONS
-  );
-  const foundNames = useMemo(
-    () => (nameResults ?? []).map((item) => item?.name).filter(Boolean),
-    [nameResults]
-  );
-  // Read again whenever the field gets focus, so new bookmarks show.
-  const { data: bookmarkStore } = useLauncherBookmarks(
-    userInfo?.address,
-    isInputFocused
-  );
-  // The tab on screen is not offered: there is nothing to switch to.
-  const onScreenTabId =
-    desktopViewMode === 'apps' || desktopViewMode === 'dev'
-      ? (selectedTab?.tabId ?? null)
+    const isExplicitQortalLink = /^qortal:\/\//i.test(trimmed);
+    const parsedLink = isExplicitQortalLink
+      ? extractComponents(normalizeQortalInput(trimmed))
       : null;
 
-  const searchOptions = useMemo(
-    () =>
-      isEditingInput
-        ? buildOmniboxOptions(inputValue, {
-            allApps: allQapps,
-            apps: availableQapps,
-            bookmarks: bookmarkStore?.bookmarks,
-            names: foundNames,
-            onScreenTabId,
-            openCounts: appOpenCounts,
-            pinnedApps: sortablePinnedApps,
-            tabs: openTabs,
-          })
-        : [],
-    [
-      allQapps,
-      appOpenCounts,
-      availableQapps,
-      bookmarkStore,
-      foundNames,
-      inputValue,
-      isEditingInput,
-      onScreenTabId,
-      openTabs,
-      sortablePinnedApps,
-    ]
-  );
+    if (parsedLink) {
+      const { service, name, identifier, path } = parsedLink;
+      executeEvent('addTab', { data: { service, name, identifier, path } });
+      executeEvent('open-apps-mode', {});
+      return;
+    }
 
-  const {
-    getInputProps: getSearchInputProps,
-    getListboxProps: getSuggestionListProps,
-    getOptionProps: getSuggestionProps,
-    getRootProps: getSearchRootProps,
-    groupedOptions: suggestionGroups,
-    popupOpen: isSuggestionListOpen,
-  } = useAutocomplete<OmniboxOption, false, false, true>({
-    filterOptions: (options) => options,
-    freeSolo: true,
-    getOptionKey: (option) =>
-      typeof option === 'string' ? option : omniboxOptionKey(option),
-    // One label per row, so the highlighted row stays highlighted when rows
-    // are added (names come later).
-    getOptionLabel: (option) =>
-      typeof option === 'string' ? option : omniboxOptionKey(option),
-    groupBy: omniboxGroupOf,
-    inputValue,
-    onChange: (event, option) => {
-      if (!option) return;
-      // Alt+Enter, or Alt and a click: a new tab, even for an open app.
-      const choice = {
-        newTab: !!(event as { altKey?: boolean } | null)?.altKey,
-      };
-      if (typeof option === 'string') {
-        submitSearchInput(option, choice);
-      } else {
-        chooseSuggestion(option, choice);
-      }
-    },
-    onInputChange: (_event, value, reason) => {
-      if (reason !== 'input') return;
-      setInputValue(value);
-      setIsEditingInput(true);
-    },
-    options: searchOptions,
-    value: null,
-  });
+    executeEvent('openAppsLibrarySearch', {
+      data: {
+        query: trimmed,
+      },
+    });
+    executeEvent('open-apps-mode', {});
+  }, [inputValue]);
 
-  const canCopyCurrentLink = Boolean(shownLink);
+  const canCopyCurrentLink = Boolean(currentLink);
   const canPinCurrentApp =
     desktopViewMode === 'apps' && Boolean(pinnedCandidate);
   const handleCopyCurrentLink = useCallback(() => {
-    if (!shownLink) return;
+    if (!currentLink) return;
     if (!navigator.clipboard?.writeText) {
       setInfoSnackGlobal({
         compact: true,
@@ -1434,7 +974,7 @@ export function GlobalQortalNavBar({
       return;
     }
     navigator.clipboard
-      .writeText(shownLink)
+      .writeText(currentLink)
       .then(() => {
         setInfoSnackGlobal({
           compact: true,
@@ -1457,12 +997,27 @@ export function GlobalQortalNavBar({
         });
         setOpenSnackGlobal(true);
       });
-  }, [shownLink, setInfoSnackGlobal, setOpenSnackGlobal, t]);
-  const togglePinnedApp = useTogglePinnedApp();
-  const handleTogglePinnedApp = useCallback(
-    () => togglePinnedApp(pinnedCandidate),
-    [pinnedCandidate, togglePinnedApp]
-  );
+  }, [currentLink, setInfoSnackGlobal, setOpenSnackGlobal, t]);
+  const handleTogglePinnedApp = useCallback(() => {
+    if (!pinnedCandidate) return;
+
+    setSortablePinnedApps((prev) => {
+      const isPinned = prev?.some((item) =>
+        isSamePinnedApp(item, pinnedCandidate)
+      );
+      const updatedApps = isPinned
+        ? prev.filter((item) => !isSamePinnedApp(item, pinnedCandidate))
+        : [...prev, pinnedCandidate];
+
+      saveToLocalStorage(
+        'ext_saved_settings',
+        'sortablePinnedApps',
+        updatedApps
+      );
+      return updatedApps;
+    });
+    setSettingsLocalLastUpdated(Date.now());
+  }, [pinnedCandidate, setSettingsLocalLastUpdated, setSortablePinnedApps]);
 
   const handleCopyAddressSuccess = useCallback(() => {
     setInfoSnackGlobal({
@@ -1488,14 +1043,10 @@ export function GlobalQortalNavBar({
   }, [setInfoSnackGlobal, setOpenSnackGlobal, t]);
 
   const isInternalTabSelected = selectedTab?.service === INTERNAL_TAB_SERVICE;
-  const canGoBackInSubPage =
-    appsSubPageCanGoBack &&
-    (desktopViewMode === 'apps' || desktopViewMode === 'dev');
   const canGoBack =
-    canGoBackInSubPage ||
-    (!!selectedTab?.tabId &&
-      !!currentNavigation?.hasBack &&
-      !isInternalTabSelected);
+    !!selectedTab?.tabId &&
+    !!currentNavigation?.hasBack &&
+    !isInternalTabSelected;
   const canRefresh =
     !!selectedTab?.tabId &&
     (desktopViewMode === 'apps' || desktopViewMode === 'dev') &&
@@ -1503,8 +1054,6 @@ export function GlobalQortalNavBar({
   const isAppsMode = desktopViewMode === 'apps';
   const isDevMode = desktopViewMode === 'dev';
   const isHomeMode = desktopViewMode === 'home';
-  // The magnifier: the zoom of the Q-App or website on screen, off Hub's.
-  const hubZoom = useHubZoom(desktopViewMode, selectedTab);
   const chromeBackground =
     theme.palette.mode === 'dark'
       ? 'rgba(33, 36, 42, 0.95)'
@@ -1605,33 +1154,6 @@ export function GlobalQortalNavBar({
       {text}
     </span>
   );
-  // As the Copy, Pin and Go buttons beside it look.
-  const endButtonSx = {
-    alignItems: 'center',
-    borderRadius: '8px',
-    display: 'flex',
-    flexShrink: 0,
-    height: 26,
-    justifyContent: 'center',
-    minWidth: 26,
-    transition:
-      'background-color 140ms ease, color 140ms ease, transform 120ms ease, box-shadow 140ms ease',
-    width: 26,
-    '&:hover': {
-      backgroundColor: buttonHoverBackground,
-      color: theme.palette.text.primary,
-      transform: 'translateY(-1px)',
-      boxShadow: '0 2px 8px rgba(0,0,0,0.08)',
-    },
-    '&:active': {
-      transform: 'translateY(0)',
-      boxShadow: 'none',
-    },
-    '&:focus-visible': {
-      outline: `1px solid ${theme.palette.primary.main}`,
-      outlineOffset: '2px',
-    },
-  } as const;
   const utilityModuleButtonSx = {
     alignItems: 'center',
     border: `1px solid ${theme.palette.border.subtle}`,
@@ -1671,13 +1193,7 @@ export function GlobalQortalNavBar({
     ml: 0.125,
     pl: 0.25,
   } as const;
-  // The ongoing transactions button: always there while signed in, and
-  // while a task is on its way or its window is open.
-  const taskWindowOpen = useAtomValue(taskWindowOpenAtom);
-  const hasActiveTasks =
-    taskWindowOpen || !!txList?.some((item: any) => item && !item.done);
-  const showTaskManager =
-    utilityNav?.extState === 'authenticated' || hasActiveTasks;
+  const hasActiveTasks = !!txList?.some((item: any) => item && !item.done);
   const utilityLayoutTransition = {
     duration: 0.22,
     ease: [0.22, 1, 0.36, 1],
@@ -1738,10 +1254,6 @@ export function GlobalQortalNavBar({
               onClick={() => {
                 if (isDevMode) {
                   executeEvent('devModeNavigateBack', {});
-                  return;
-                }
-                if (canGoBackInSubPage) {
-                  executeEvent('navigateBack', {});
                   return;
                 }
                 if (!selectedTab?.tabId) return;
@@ -1936,7 +1448,6 @@ export function GlobalQortalNavBar({
           <Box
             component={motion.div}
             layout
-            ref={searchBoxRef}
             transition={utilityLayoutTransition}
             onMouseEnter={() => setIsInputHovered(true)}
             onMouseLeave={() => setIsInputHovered(false)}
@@ -1973,7 +1484,6 @@ export function GlobalQortalNavBar({
               }}
             />
             <Box
-              {...getSearchRootProps()}
               sx={{
                 alignItems: 'center',
                 display: 'flex',
@@ -2026,29 +1536,25 @@ export function GlobalQortalNavBar({
                 </Box>
               )}
               <InputBase
-                inputProps={{
-                  ...getSearchInputProps(),
-                  'aria-label': t('core:navbar.search_placeholder'),
-                }}
                 inputRef={inputElementRef}
                 value={inputValue}
                 onBlur={() => {
                   isInputFocusedRef.current = false;
                   setIsInputFocused(false);
-                  setIsEditingInput(false);
                 }}
+                onChange={(e) => setInputValue(e.target.value)}
                 onFocus={() => {
                   isInputFocusedRef.current = true;
                   setIsInputFocused(true);
                   window.setTimeout(() => {
-                    // Only while it still has the focus: select() would take
-                    // it back from a window opened from the bar (a group's
-                    // join link), whose focus trap takes it again, endlessly.
-                    const input = inputElementRef.current;
-                    if (input && document.activeElement === input) {
-                      input.select();
-                    }
+                    inputElementRef.current?.select();
                   }, 0);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    handleOpenInput();
+                  }
                 }}
                 placeholder={t('core:navbar.search_placeholder')}
                 sx={{
@@ -2085,19 +1591,15 @@ export function GlobalQortalNavBar({
               sx={{
                 alignItems: 'center',
                 display: 'flex',
-                // Only the buttons shown, side by side.
-                flexShrink: 0,
+                flex: '0 0 90px',
                 gap: 0.75,
                 height: 26,
                 justifyContent: 'flex-end',
+                maxWidth: 90,
+                minWidth: 90,
+                width: 90,
               }}
             >
-              <HubZoomButton
-                zoom={hubZoom}
-                hoverBackground={buttonHoverBackground}
-                tooltipSlotProps={tooltipSlotProps}
-                tooltipTitle={tooltipTitle}
-              />
               <Tooltip
                 title={tooltipTitle(t('core:action.copy_link'))}
                 placement="bottom"
@@ -2107,7 +1609,8 @@ export function GlobalQortalNavBar({
                 <Box
                   component="span"
                   sx={{
-                    display: canCopyCurrentLink ? 'inline-flex' : 'none',
+                    display: 'inline-flex',
+                    visibility: canCopyCurrentLink ? 'visible' : 'hidden',
                   }}
                 >
                   <ButtonBase
@@ -2171,7 +1674,8 @@ export function GlobalQortalNavBar({
                 <Box
                   component="span"
                   sx={{
-                    display: canPinCurrentApp ? 'inline-flex' : 'none',
+                    display: 'inline-flex',
+                    visibility: canPinCurrentApp ? 'visible' : 'hidden',
                   }}
                 >
                   <ButtonBase
@@ -2234,60 +1738,47 @@ export function GlobalQortalNavBar({
                 </Box>
               </Tooltip>
 
-              <AppBudgetsButton
-                address={userInfo?.address}
-                buttonSx={endButtonSx}
-                currentApp={budgetApp}
-                currentTabId={selectedTab?.tabId ?? null}
-                tooltipSlotProps={tooltipSlotProps}
-                tooltipTitle={tooltipTitle}
-              />
-
-              <Tooltip
-                title={tooltipTitle(
-                  t('core:navbar.go', { postProcess: 'capitalizeFirstChar' })
-                )}
-                placement="bottom"
-                arrow
-                slotProps={tooltipSlotProps}
+              <ButtonBase
+                disableRipple
+                onClick={handleOpenInput}
+                sx={{
+                  alignItems: 'center',
+                  borderRadius: '8px',
+                  color: theme.palette.text.secondary,
+                  display: 'flex',
+                  flexShrink: 0,
+                  height: 26,
+                  justifyContent: 'center',
+                  minWidth: 26,
+                  transition:
+                    'background-color 140ms ease, color 140ms ease, transform 120ms ease, box-shadow 140ms ease',
+                  width: 26,
+                  '&:hover': {
+                    backgroundColor: buttonHoverBackground,
+                    color: theme.palette.text.primary,
+                    transform: 'translateY(-1px)',
+                    boxShadow: '0 2px 8px rgba(0,0,0,0.08)',
+                  },
+                  '&:active': {
+                    transform: 'translateY(0)',
+                    boxShadow: 'none',
+                  },
+                  '&:focus-visible': {
+                    outline: `1px solid ${theme.palette.primary.main}`,
+                    outlineOffset: '2px',
+                  },
+                }}
               >
-                <ButtonBase
-                  aria-label={t('core:navbar.go', {
-                    postProcess: 'capitalizeFirstChar',
-                  })}
-                  disableRipple
-                  onClick={(event) =>
-                    submitSearchInput(inputValue, { newTab: event.altKey })
-                  }
+                <ArrowOutwardIcon
                   sx={{
-                    ...endButtonSx,
-                    color: theme.palette.text.secondary,
-                    // Nothing to go to in an empty field.
-                    display: inputValue.trim() ? 'flex' : 'none',
+                    display: 'block',
+                    flexShrink: 0,
+                    fontSize: 17,
                   }}
-                >
-                  <ArrowOutwardIcon
-                    sx={{
-                      display: 'block',
-                      flexShrink: 0,
-                      fontSize: 17,
-                    }}
-                  />
-                </ButtonBase>
-              </Tooltip>
+                />
+              </ButtonBase>
             </Box>
           </Box>
-          <AppSearchSuggestions
-            anchorEl={searchBoxRef.current}
-            getListboxProps={getSuggestionListProps}
-            getOptionProps={getSuggestionProps}
-            groups={suggestionGroups as SuggestionGroup[]}
-            onOpenOption={openSuggestionFromButton}
-            open={isInputFocused && isSuggestionListOpen}
-            openTabOf={openTabOfSuggestion}
-            query={inputValue}
-            tabPageOf={tabPageOfSuggestion}
-          />
           <Box
             id={QORTAL_GROUP_CALL_NAV_SLOT_ID}
             component={motion.div}
@@ -2365,7 +1856,7 @@ export function GlobalQortalNavBar({
                   />
                 </Box>
               )}
-              {showTaskManager && (
+              {hasActiveTasks && (
                 <Box
                   component={motion.span}
                   layout
@@ -2377,7 +1868,9 @@ export function GlobalQortalNavBar({
                     buttonSx={utilityModuleButtonSx}
                     iconSx={utilityModuleIconSx}
                     tooltipSlotProps={tooltipSlotProps}
-                    tooltipTitle={tooltipTitle}
+                    tooltipTitle={tooltipTitle(
+                      t('core:message.generic.ongoing_transactions')
+                    )}
                   />
                 </Box>
               )}
@@ -2390,7 +1883,6 @@ export function GlobalQortalNavBar({
                 >
                   <AuthenticatedUserMenu
                     userInfo={utilityNav.userInfo}
-                    openTabIds={openTabIds}
                     balance={balance}
                     isBalanceLoading={qortBalanceLoading}
                     buttonSx={utilityModuleButtonSx}

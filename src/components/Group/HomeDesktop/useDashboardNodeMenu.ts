@@ -2,11 +2,10 @@ import {
   useCallback,
   useEffect,
   useMemo,
-  useRef,
   useState,
   type MouseEvent,
 } from 'react';
-import { atom, useAtom, useAtomValue, useSetAtom } from 'jotai';
+import { useAtomValue, useSetAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import { nodeInfosAtom, selectedNodeInfoAtom } from '../../../atoms/global';
 import { getBaseApiReact } from '../../../App';
@@ -25,14 +24,6 @@ import {
   normalizeDashboardNodeUrl,
 } from './utils';
 import { ensureElectronCertIfLocalPrivateHttps } from '../../../utils/helpers';
-
-/**
- * The node a change of node is under way to (empty: none), shared by every
- * Change node menu (Home's and the Node Manager's): one change at a time,
- * also when the menu that started it has closed meanwhile (the Node Manager
- * closes when Hub locks).
- */
-export const nodeSwitchUnderwayAtom = atom('');
 
 export function useDashboardNodeMenu() {
   const selectedNode = useAtomValue(selectedNodeInfoAtom);
@@ -61,11 +52,7 @@ export function useDashboardNodeMenu() {
   const [nodeMenuAnchorEl, setNodeMenuAnchorEl] = useState<HTMLElement | null>(
     null
   );
-  const [isSwitchingNodeUrl, setIsSwitchingNodeUrl] = useAtom(
-    nodeSwitchUnderwayAtom
-  );
-  // This menu's own change: it stays open until that ends.
-  const switchingHere = useRef(false);
+  const [isSwitchingNodeUrl, setIsSwitchingNodeUrl] = useState('');
   const [nodeSwitchError, setNodeSwitchError] = useState('');
 
   const selectedNodeUrl = normalizeDashboardNodeUrl(
@@ -96,9 +83,9 @@ export function useDashboardNodeMenu() {
   );
 
   const handleCloseNodeMenu = useCallback(() => {
-    if (switchingHere.current) return;
+    if (isSwitchingNodeUrl) return;
     setNodeMenuAnchorEl(null);
-  }, []);
+  }, [isSwitchingNodeUrl]);
 
   const dashboardNodeOptions = useMemo<DashboardNodeOption[]>(() => {
     const nodes = dashboardCustomNodes.filter((node) => {
@@ -175,7 +162,6 @@ export function useDashboardNodeMenu() {
 
       try {
         setNodeSwitchError('');
-        switchingHere.current = true;
         setIsSwitchingNodeUrl(nextUrl);
         let nodeToSave = option.node;
 
@@ -212,7 +198,6 @@ export function useDashboardNodeMenu() {
           td('node_switch_error', 'Could not switch nodes right now.')
         );
       } finally {
-        switchingHere.current = false;
         setIsSwitchingNodeUrl('');
       }
     },

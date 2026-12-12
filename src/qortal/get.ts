@@ -5,12 +5,7 @@ import {
 import { getSigningContextRevision } from '../utils/chromeStorage';
 import { fundLocalTrades, localTradeCoins } from './local-trade-funding';
 import { sendLocalForeignCoin } from './foreign-coin-send';
-import {
-  foreignCoinPathSegment,
-  foreignFeeType,
-  listNamePathSegment,
-} from './qappNodePaths';
-import { nodePathSegment } from '../utils/nodeEndpointPath';
+import { pirateWalletResult } from './pirate-wallet-response';
 import { Sha256 } from 'asmcrypto.js';
 import {
   createEndpoint,
@@ -45,34 +40,19 @@ import {
   cancelSellName,
   buyName,
   getBaseApi,
-  getNameOwner,
   getAssetBalanceInfo,
+  getNameOrAddress,
   getAssetInfo,
   getPublicKey,
-  resolveRecipient,
   transferAsset,
+  sendChatNotification,
+  sendChatGroup,
 } from '../background/background.ts';
 import {
-  balanceToAtomic,
-  checkSignedTransactionFee,
-  checkValueTransferFee,
-  feeToAtomic,
-  formatAtomicAmount,
-  parseAssetId,
-  parseDecimalAmount,
-  type ParsedAmount,
-  InvalidRecipientError,
-  qortBalanceToAtomic,
-  qortNeededForTransfer,
-  RecipientInvisibleCharactersError,
-  recipientDisplayLabel,
-} from '../transactions/paymentSafety';
-import { paymentNotSentError } from '../transactions/paymentAnswer';
-import {
-  assertSignedInGroupAdmin,
   encryptAndPublishSymmetricKeyGroupChat,
   getAllUserNames,
   getNameInfo,
+  uint8ArrayToObject,
 } from '../encryption/encryption.ts';
 import { showSaveFilePicker } from './qapp-save-file';
 import {
@@ -83,59 +63,30 @@ import {
   codedQortalRequestError,
   USER_DECLINED_REQUEST_CODE,
 } from './qortal-request-errors.ts';
-import { refuseWhileHubLocked } from './hubLocked';
-import { sendingEntry } from '../components/Group/groupKeyUnion';
-import { GROUP_KEY_MAX_PER_LIST } from '../components/Group/groupE2eKeyLoader';
+import { getPublishesFromAdminsAdminSpace } from '../components/Chat/AdminSpaceInner.tsx';
+import { extractComponents } from '../components/Chat/MessageDisplay.tsx';
 import {
-  awaitedGroupKey,
-  loadQappGroupKeys,
-  type QappGroupKeys,
-} from './qappGroupKeys';
-import {
-  groupKeyPublishFailureKey,
-  publishGroupKeyUpdate,
-} from '../components/Group/groupKeyPublish';
-import { isGroupKeyFileIdentifier } from '../components/Group/groupKeyFileIdentifiers';
-import { sendLegacyGroupKeyNotices } from '../background/groupKeyLegacyNotices';
-import {
-  confirmedChosenName,
-  nameForNamelessPublish,
-  noteNameGivenToTab,
-} from '../utils/chosenName';
-import { openQortalLink } from '../utils/qortalLink/openQortalLink';
-import {
+  decryptResource,
   getGroupAdmins,
+  getPublishesFromAdmins,
   validateSecretKey,
 } from '../components/Group/Group.tsx';
 import {
   MAX_SIZE_PUBLIC_NODE,
   MAX_SIZE_PUBLISH,
   MIN_REQUIRED_QORTS,
+  PUBLIC_NOTIFICATION_CODE_FIRST_SECRET_KEY,
   QORT_DECIMALS,
   QORTAL_PROTOCOL,
   SELLER_FOREIGN_FEE,
   TIME_MINUTES_1_IN_MILLISECONDS,
+  TIME_MINUTES_20_IN_MILLISECONDS,
   TIME_SECONDS_10_IN_MILLISECONDS,
   TIME_SECONDS_1_IN_MILLISECONDS,
   TIME_SECONDS_2_IN_MILLISECONDS,
   TIME_SECONDS_5_IN_MILLISECONDS,
 } from '../constants/constants.ts';
-import {
-  createPermissionPromptQueue,
-  PERMISSION_ALREADY_GIVEN,
-} from './permissionPromptQueue';
-import { isHubRequest, requestingAppFromAppInfo } from './requestingApp';
-import {
-  askUnlessBudgeted,
-  BudgetAccountChangedError,
-  checkBudgetSigner,
-  resourcesOnNode,
-} from './appBudgetApproval';
 import Base58 from '../encryption/Base58.ts';
-import {
-  assertPublicKeyForAddress,
-  isValidQortalAddress,
-} from '../encryption/addressKeyCheck';
 import ed2curve from '../encryption/ed2curve.ts';
 import nacl from '../encryption/nacl-fast.ts';
 import {
@@ -144,7 +95,7 @@ import {
   decryptDeprecatedSingle,
   decryptGroupDataQortalRequest,
   decryptGroupEncryptionWithSharingKey,
-  decryptSingleWithEntriesAsync,
+  decryptSingle,
   encryptDataGroup,
   encryptSingle,
   hasPrivateString,
@@ -160,7 +111,6 @@ import {
   setPermission,
   setSessionPermissions,
   hasSessionPermission,
-  isSessionPermissionTakenBack,
   VALID_SESSION_PERMISSIONS,
   AUTO_GRANTED_PERMISSIONS_ON_AUTH,
 } from './qortal-requests.ts';
@@ -172,7 +122,6 @@ import { executeEvent } from '../utils/events.ts';
 import { getElectronPersistentStorage } from '../utils/electronPersistentStorage';
 import { fileToBase64 } from '../utils/fileReading/index.ts';
 import { isQAppFile } from './qapp-file-reference';
-import { holdsGroupKeyList } from './group-key-list';
 import { mimeToExtensionMap } from '../utils/memeTypes.ts';
 import { RequestQueueWithPromise } from '../utils/queue/queue.ts';
 import { normalizeQappIdentityContext } from './qapp-identity.ts';
@@ -244,8 +193,7 @@ export async function retryTransaction(
 export const _createPoll = async (
   { pollName, pollDescription, options },
   isFromExtension,
-  skipPermission,
-  appInfo?
+  skipPermission
 ) => {
   const fee = await getFee('CREATE_POLL');
   let resPermission = {};
@@ -269,8 +217,7 @@ export const _createPoll = async (
         }),
         fee: fee.fee,
       },
-      isFromExtension,
-      appInfo
+      isFromExtension
     );
   }
 
@@ -318,8 +265,7 @@ export const _createPoll = async (
 
 const _deployAt = async (
   { name, description, tags, creationBytes, amount, assetId, atType },
-  isFromExtension,
-  appInfo?
+  isFromExtension
 ) => {
   const fee = await getFee('DEPLOY_AT');
 
@@ -341,10 +287,8 @@ const _deployAt = async (
         postProcess: 'capitalizeFirstChar',
       }),
       fee: fee.fee,
-      confirmCheckbox: true,
     },
-    isFromExtension,
-    appInfo
+    isFromExtension
   );
 
   const { accepted } = resPermission;
@@ -397,21 +341,14 @@ const _deployAt = async (
 export const _voteOnPoll = async (
   { pollName, optionIndex, optionName },
   isFromExtension,
-  skipPermission,
-  appInfo?
+  skipPermission
 ) => {
   const fee = await getFee('VOTE_ON_POLL');
   let resPermission = {};
-  // Set when the app's budget pays for this vote instead of the window.
-  let budgetTicket = null;
 
   if (!skipPermission) {
-    const asked = await askUnlessBudgeted({
-      appInfo,
-      kind: 'vote',
-      fee: fee.fee,
-      poll: pollName,
-      payload: {
+    resPermission = await getUserPermission(
+      {
         text1: i18n.t('question:request_vote_poll', {
           postProcess: 'capitalizeFirstChar',
         }),
@@ -425,37 +362,17 @@ export const _voteOnPoll = async (
         }),
         fee: fee.fee,
       },
-      ask: (payload, isAlreadyAllowed) =>
-        getUserPermission(payload, isFromExtension, appInfo, isAlreadyAllowed),
-    });
-    resPermission = asked.answer || {};
-    budgetTicket = asked.ticket;
+      isFromExtension
+    );
   }
 
   const { accepted = false } = resPermission;
 
-  if (!accepted && !skipPermission) {
-    throw new Error(
-      i18n.t('question:message.generic.user_declined_request', {
-        postProcess: 'capitalizeFirstChar',
-      })
-    );
-  }
-  try {
-    const res = await signAndSendVote();
-    budgetTicket?.done({ poll: pollName });
-    return res;
-  } finally {
-    budgetTicket?.release();
-  }
-
-  async function signAndSendVote() {
+  if (accepted || skipPermission) {
     const wallet = await getSaveWallet();
     const address = wallet.address0;
     const resKeyPair = await getKeyPair();
     const parsedData = resKeyPair;
-    // Signed by the account whose budget took the vote, or not at all.
-    checkBudgetSigner(budgetTicket, parsedData.publicKey);
     const uint8PrivateKey = Base58.decode(parsedData.privateKey);
     const uint8PublicKey = Base58.decode(parsedData.publicKey);
     const keyPair = {
@@ -471,8 +388,6 @@ export const _voteOnPoll = async (
       rOptionIndex: optionIndex,
       lastReference: lastRef,
     });
-    // Again after the waits above: reading the bytes signs them.
-    checkBudgetSigner(budgetTicket, parsedData.publicKey);
     const signedBytes = Base58.encode(tx.signedBytes);
     const res = await processTransactionVersion2(signedBytes);
     if (!res?.signature)
@@ -483,6 +398,12 @@ export const _voteOnPoll = async (
           })
       );
     return res;
+  } else {
+    throw new Error(
+      i18n.t('question:message.generic.user_declined_request', {
+        postProcess: 'capitalizeFirstChar',
+      })
+    );
   }
 };
 
@@ -560,8 +481,7 @@ const backendPermissions = createBackendPermissions(
           'question:permission.backend_connection_understand'
         ),
       },
-      isFromExtension,
-      appInfo
+      isFromExtension
     );
     return response?.accepted === true;
   },
@@ -603,78 +523,37 @@ const handleMessage = (event) => {
 
 window.addEventListener('message', handleMessage);
 
-// The approval dialog shows one request at a time. A request that comes while
-// another one is on screen waits its turn instead of taking its place, within
-// the same minute it always had from when the app asked.
-const askPermissionInTurn = createPermissionPromptQueue();
+async function getUserPermission(payload, isFromExtension) {
+  return new Promise((resolve) => {
+    const requestId = generatePermissionRequestId();
+    responseResolvers.set(requestId, resolve); // Store resolver by requestId
+    const targetOrigin = window.location.origin;
 
-// For a request that waited its turn: true when the stored "always allow" or
-// the tab's session permission now allows it, so it is not shown.
-const alreadyAllowed =
-  (appInfo, sessionPermission: string | null, storedKey?: string) => async () =>
-    (!!storedKey && !!(await getPermission(storedKey))) ||
-    !!(
-      sessionPermission &&
-      appInfo?.tabId &&
-      appInfo?.name &&
-      hasSessionPermission(appInfo.tabId, appInfo.name, sessionPermission)
+    // Send the request message
+    window.postMessage(
+      {
+        action: 'QORTAL_REQUEST_PERMISSION',
+        payload,
+        requestId,
+        isFromExtension,
+      },
+      targetOrigin
     );
 
-// `appInfo` is the tab the request came from: the dialog names that app, and
-// never one the payload claims.
-export async function getUserPermission(
-  payload,
-  isFromExtension,
-  appInfo?,
-  isAlreadyAllowed?: () => boolean | Promise<boolean>
-) {
-  return askPermissionInTurn(
-    (expiresAt) =>
-      new Promise((resolve) => {
-        const requestId = generatePermissionRequestId();
-        responseResolvers.set(requestId, resolve); // Store resolver by requestId
-        const targetOrigin = window.location.origin;
-
-        // Send the request message. The dialog counts down to expiresAt.
-        window.postMessage(
-          {
-            action: 'QORTAL_REQUEST_PERMISSION',
-            payload: {
-              ...payload,
-              expiresAt,
-              // Hub's own pages name no app; a Q-App is named from its tab.
-              fromHub: isHubRequest(appInfo),
-              requestingApp: isHubRequest(appInfo)
-                ? null
-                : requestingAppFromAppInfo(appInfo),
-            },
-            requestId,
-            isFromExtension,
-          },
-          targetOrigin
-        );
-
-        // No answer: the dialog's own countdown declines the request a moment
-        // earlier, this only covers a dialog that never opened.
-        setTimeout(
-          () => {
-            if (responseResolvers.has(requestId)) {
-              responseResolvers.get(requestId)(false); // Resolve with `false` if no response
-              responseResolvers.delete(requestId);
-            }
-          },
-          Math.max(0, expiresAt - Date.now())
-        );
-      }),
-    false,
-    isAlreadyAllowed
-  );
+    // Optional timeout to handle no response scenario
+    setTimeout(() => {
+      if (responseResolvers.has(requestId)) {
+        responseResolvers.get(requestId)(false); // Resolve with `false` if no response
+        responseResolvers.delete(requestId);
+      }
+    }, TIME_MINUTES_1_IN_MILLISECONDS);
+  });
 }
 
 export const authorizeRnsDestination = async (
   destination: string,
   isFromExtension: boolean,
-  appInfo: { tabId?: string | number; name?: string; service?: string }
+  appInfo: { tabId?: string | number; name?: string }
 ) => {
   const normalized = String(destination ?? '')
     .trim()
@@ -689,7 +568,7 @@ export const authorizeRnsDestination = async (
     throw new Error('RNS_PERMISSION_DENIED');
   }
   await backendPermissions.authorize(
-    { tabId: appInfo.tabId, name: appInfo.name, service: appInfo.service },
+    { tabId: appInfo.tabId, name: appInfo.name },
     normalized,
     isFromExtension
   );
@@ -710,44 +589,6 @@ export const getWhichUI = async () => {
   } catch (error) {
     // Default to web if detection fails
     return 'HUB_WEB';
-  }
-};
-
-/**
- * The name a Q-App's publish goes under when it names none: the name its tab
- * was given, else the name chosen in the account panel, while Core confirms
- * the account owns it; or else the account's primary name.
- */
-const nameToPublishUnder = async (
-  tabId: string | number | null | undefined
-): Promise<string> => {
-  const wallet = await getSaveWallet();
-  return (
-    (await nameForNamelessPublish(wallet?.address0, tabId, getNameOwner)) ||
-    (await getNameInfo())
-  );
-};
-
-/**
- * The names a signed-in Q-App gets with the account: `name`, the one chosen
- * in the account panel while Core confirms the account owns it (else the
- * primary), and `primaryName`, Core's. An app
- * with its own name switch can then mark the primary name and start on the
- * chosen one. A failed lookup leaves them out rather than the sign-in.
- */
-const accountNamesForApp = async (
-  address: string,
-  tabId: string | number | null | undefined
-): Promise<{ name?: string; primaryName?: string }> => {
-  try {
-    const primaryName = (await getNameInfo()) || '';
-    const name =
-      (await confirmedChosenName(address, getNameOwner)) || primaryName;
-    noteNameGivenToTab(address, tabId, name);
-    return { name, primaryName };
-  } catch (error) {
-    console.error('Unable to read the account names for a Q-App:', error);
-    return {};
   }
 };
 
@@ -784,39 +625,21 @@ export const getUserAccount = async ({ isFromExtension, appInfo }) => {
             }),
           },
         },
-        isFromExtension,
-        appInfo,
-        alreadyAllowed(
-          appInfo,
-          'GET_USER_ACCOUNT',
-          `qAPPAutoAuth-${appInfo?.name}`
-        )
+        isFromExtension
       );
     }
 
     const { accepted = false, checkbox1 = false } = resPermission || {};
-    // Only a tick is stored: an unticked answer must not undo an "always"
-    // given to a request just before this one.
-    if (resPermission && checkbox1) {
+    if (resPermission) {
       setPermission(`qAPPAutoAuth-${appInfo?.name}`, checkbox1);
     }
     if (accepted || skip) {
-      // Auto-grant read-only permissions for authenticated session, but not
-      // the ones the user took back from this tab: those wait until the user
-      // allows them again or the tab closes. The sign-in itself just happened.
+      // Auto-grant read-only permissions for authenticated session
       if (!hadSessionPermissions && appInfo?.tabId && appInfo?.name) {
         setSessionPermissions(
           appInfo.tabId,
           appInfo.name,
-          AUTO_GRANTED_PERMISSIONS_ON_AUTH.filter(
-            (permission) =>
-              permission === 'GET_USER_ACCOUNT' ||
-              !isSessionPermissionTakenBack(
-                appInfo.tabId,
-                appInfo.name,
-                permission
-              )
-          )
+          AUTO_GRANTED_PERMISSIONS_ON_AUTH
         );
       }
 
@@ -826,7 +649,6 @@ export const getUserAccount = async ({ isFromExtension, appInfo }) => {
       return {
         address,
         publicKey,
-        ...(await accountNamesForApp(address, appInfo?.tabId)),
       };
     } else {
       throw new Error(
@@ -1082,16 +904,8 @@ export const sessionPermissions = async (data, isFromExtension, appInfo) => {
         }),
         isSessionPermission: true,
       },
-      isFromExtension,
-      appInfo,
-      () =>
-        unapprovedSessionPermissions(
-          { tabId, name: appInfo.name },
-          permissions,
-          hasSessionPermission
-        ).length === 0
+      isFromExtension
     );
-    if (resPermission === PERMISSION_ALREADY_GIVEN) return true;
 
     const { accepted = false } = resPermission || {};
     if (!accepted) {
@@ -1152,85 +966,6 @@ export const encryptData = async (data, sender) => {
   }
 };
 
-// A key-file search names the group's admins. When Core lists admins but none
-// has a registered name, the group can have no key file to find; when it lists
-// none (an unknown group, or a failed read), there's no group key either.
-const noAdminNamesError = (adminAddresses: string[]) =>
-  new Error(
-    adminAddresses?.length
-      ? i18n.t('group:message.error.no_admin_names', {
-          postProcess: 'capitalizeFirstChar',
-        })
-      : i18n.t('question:message.error.no_group_key', {
-          postProcess: 'capitalizeFirstChar',
-        })
-  );
-
-const groupDataError = (key: string) =>
-  new Error(i18n.t(key, { postProcess: 'capitalizeFirstChar' }));
-
-/**
- * A Q-App's group ID as one number however it is written (5, "5", "05"), or
- * an error: a group's key list is kept and read by that number.
- */
-const qappGroupIdOf = (value: unknown): number => {
-  const groupId =
-    typeof value === 'number' ||
-    (typeof value === 'string' && /^\d{1,15}$/.test(value))
-      ? Number(value)
-      : NaN;
-  if (!Number.isSafeInteger(groupId) || groupId <= 0)
-    throw groupDataError('question:message.error.fetch_group');
-  return groupId;
-};
-
-/** Why a group's list (as it loaded) gives no key to use. */
-const qappGroupKeysError = async (
-  status: string,
-  groupId: number
-): Promise<Error> => {
-  switch (status) {
-    case 'no_admin_names': {
-      const { addresses } = await getGroupAdmins(groupId);
-      return noAdminNamesError(addresses);
-    }
-    case 'no_file':
-      return groupDataError('question:message.error.no_group_key');
-    case 'not_in_file':
-      return groupDataError('question:message.error.decrypt');
-    default:
-      return groupDataError('core:message.error.network_generic');
-  }
-};
-
-/**
- * A group's merged key list for a Q-App's group data request: every current
- * admin's key file and the files this account kept (the group key, or with
- * `isAdmins` the admin key). See qappGroupKeys.ts for how it is kept.
- */
-const loadQappGroupKeyList = async (
-  groupId: number,
-  isAdmins: boolean,
-  refreshCache: boolean,
-  options: {
-    keyNumber?: number;
-    forSealing?: boolean;
-    notOpened?: boolean;
-  } = {}
-): Promise<QappGroupKeys & { account: string }> => {
-  const wallet = await getSaveWallet();
-  const account = wallet?.address0;
-  const keys = await loadQappGroupKeys({
-    account,
-    groupId,
-    scope: isAdmins ? 'a' : 'g',
-    refresh: refreshCache,
-    owner: groupSecretkeys,
-    ...options,
-  });
-  return { ...keys, account };
-};
-
 export const encryptQortalGroupData = async (data, sender) => {
   let data64 = data?.data64 || data?.base64;
   const groupId = data?.groupId;
@@ -1255,40 +990,101 @@ export const encryptQortalGroupData = async (data, sender) => {
     );
   }
 
-  const numericGroupId = qappGroupIdOf(groupId);
-  const keys = await loadQappGroupKeyList(
-    numericGroupId,
-    !!isAdmins,
-    refreshCache,
-    { forSealing: true }
-  );
-  // Only a list whose newest current admin's file opened gives a key to
-  // seal with.
-  if (keys.status !== 'ok')
-    throw await qappGroupKeysError(keys.status, numericGroupId);
-  // New data is sealed with the highest key a current admin's file holds; a
-  // key known only from a former admin's kept file never seals.
-  const sending = sendingEntry(keys.entries);
-  if (!sending) throw groupDataError('question:message.error.no_group_key');
-  // A newer key this Hub was told of (or published) is on its way, and the
-  // list (read again for it) doesn't hold it yet: nothing is sealed with the
-  // key it replaces until it comes or the wait runs out, as for chat.
-  if (
-    awaitedGroupKey(keys.account, numericGroupId, isAdmins ? 'a' : 'g') >
-    sending.keyNumber
-  )
-    throw groupDataError('group:chat_keys.getting_new_key');
   let secretKeyObject;
-  if (!Object.prototype.hasOwnProperty.call(sending.entry, 'nonce')) {
-    secretKeyObject = {
-      [sending.keyNumber]: { messageKey: sending.entry.messageKey },
-    };
+  if (!isAdmins) {
+    if (
+      !refreshCache &&
+      groupSecretkeys[groupId] &&
+      groupSecretkeys[groupId].secretKeyObject &&
+      groupSecretkeys[groupId]?.timestamp &&
+      Date.now() - groupSecretkeys[groupId]?.timestamp <
+        TIME_MINUTES_20_IN_MILLISECONDS
+    ) {
+      secretKeyObject = groupSecretkeys[groupId].secretKeyObject;
+    }
+
+    if (!secretKeyObject) {
+      const { names } = await getGroupAdmins(groupId);
+
+      const publish = await getPublishesFromAdmins(names, groupId);
+      if (publish === false)
+        throw new Error(
+          i18n.t('question:message.error.no_group_key', {
+            postProcess: 'capitalizeFirstChar',
+          })
+        );
+      const url = await createEndpoint(
+        `/arbitrary/DOCUMENT_PRIVATE/${publish.name}/${
+          publish.identifier
+        }?encoding=base64&rebuild=true`
+      );
+
+      const res = await fetch(url);
+      const resData = await res.text();
+
+      const decryptedKey: any = await decryptResource(resData, true);
+
+      const dataint8Array = base64ToUint8Array(decryptedKey.data);
+      const decryptedKeyToObject = uint8ArrayToObject(dataint8Array);
+
+      if (!validateSecretKey(decryptedKeyToObject))
+        throw new Error(
+          i18n.t('auth:message.error.invalid_secret_key', {
+            postProcess: 'capitalizeFirstChar',
+          })
+        );
+      secretKeyObject = decryptedKeyToObject;
+      groupSecretkeys[groupId] = {
+        secretKeyObject,
+        timestamp: Date.now(),
+      };
+    }
   } else {
-    // An entry with a fixed nonce (older key files) is used only as Hub used
-    // it before: from the newest admin file's own list.
-    if (!keys.newestFileKeys || !validateSecretKey(keys.newestFileKeys))
-      throw groupDataError('auth:message.error.invalid_secret_key');
-    secretKeyObject = keys.newestFileKeys;
+    if (
+      !refreshCache &&
+      groupSecretkeys[`admins-${groupId}`] &&
+      groupSecretkeys[`admins-${groupId}`].secretKeyObject &&
+      groupSecretkeys[`admins-${groupId}`]?.timestamp &&
+      Date.now() - groupSecretkeys[`admins-${groupId}`]?.timestamp <
+        TIME_MINUTES_20_IN_MILLISECONDS
+    ) {
+      secretKeyObject = groupSecretkeys[`admins-${groupId}`].secretKeyObject;
+    }
+
+    if (!secretKeyObject) {
+      const { names } = await getGroupAdmins(groupId);
+
+      const publish = await getPublishesFromAdminsAdminSpace(names, groupId);
+      if (publish === false)
+        throw new Error(
+          i18n.t('question:message.error.no_group_key', {
+            postProcess: 'capitalizeFirstChar',
+          })
+        );
+      const url = await createEndpoint(
+        `/arbitrary/DOCUMENT_PRIVATE/${publish.name}/${
+          publish.identifier
+        }?encoding=base64&rebuild=true`
+      );
+
+      const res = await fetch(url);
+      const resData = await res.text();
+      const decryptedKey: any = await decryptResource(resData, true);
+      const dataint8Array = base64ToUint8Array(decryptedKey.data);
+      const decryptedKeyToObject = uint8ArrayToObject(dataint8Array);
+
+      if (!validateSecretKey(decryptedKeyToObject))
+        throw new Error(
+          i18n.t('auth:message.error.invalid_secret_key', {
+            postProcess: 'capitalizeFirstChar',
+          })
+        );
+      secretKeyObject = decryptedKeyToObject;
+      groupSecretkeys[`admins-${groupId}`] = {
+        secretKeyObject,
+        timestamp: Date.now(),
+      };
+    }
   }
 
   const resGroupEncryptedResource = encryptSingle({
@@ -1304,16 +1100,6 @@ export const encryptQortalGroupData = async (data, sender) => {
         postProcess: 'capitalizeFirstChar',
       })
     );
-  }
-};
-
-/** The key number group data names (its first 10 characters), or NaN. */
-const groupDataKeyNumber = (data64: string) => {
-  try {
-    const keyStr = atob(data64).slice(0, 10);
-    return /^\d{10}$/.test(keyStr) ? parseInt(keyStr, 10) : NaN;
-  } catch {
-    return NaN;
   }
 };
 
@@ -1338,73 +1124,126 @@ export const decryptQortalGroupData = async (data, sender) => {
     );
   }
 
-  const numericGroupId = qappGroupIdOf(groupId);
-  const keyNumber = groupDataKeyNumber(data64);
-  let keys = await loadQappGroupKeyList(
-    numericGroupId,
-    !!isAdmins,
-    refreshCache,
-    Number.isSafeInteger(keyNumber) ? { keyNumber } : {}
-  );
-  // Whatever the list's status, the keys this account holds are tried (a
-  // member not in the newest file, or a list that didn't fully load, still
-  // opens what its keys open); the status says why when none does.
-  const failure = () =>
-    keys.status === 'ok'
-      ? null
-      : qappGroupKeysError(keys.status, numericGroupId);
-  if (!Number.isSafeInteger(keyNumber))
-    throw (
-      (await failure()) ?? groupDataError('auth:message.error.find_secret_key')
-    );
-  // Every key with the number the data names, then the rest (a renumbered
-  // key, or one two admins published under one number): the secretbox tag
-  // tells which opens it. The rest are the highest keys main keeps for chat
-  // (GROUP_KEY_MAX_PER_LIST), so a huge list can't make one request try
-  // thousands. An entry with a nonce is also tried without it, as a copy of
-  // that key without its nonce may have sealed the data. The data is decoded
-  // once for all of them, and the tries give the window time between them.
-  const candidatesOf = (list: QappGroupKeys) => [
-    ...list.entries.filter((item) => item.keyNumber === keyNumber),
-    ...list.entries
-      .filter((item) => item.keyNumber !== keyNumber)
-      .slice(0, GROUP_KEY_MAX_PER_LIST),
-  ];
-  const openWith = async (candidates: QappGroupKeys['entries']) => {
-    const tries: { messageKey: string; nonce?: string }[] = [];
-    for (const candidate of candidates) {
-      tries.push(candidate.entry);
-      if (Object.prototype.hasOwnProperty.call(candidate.entry, 'nonce'))
-        tries.push({ messageKey: candidate.entry.messageKey });
+  let secretKeyObject;
+  if (!isAdmins) {
+    if (
+      !refreshCache &&
+      groupSecretkeys[groupId] &&
+      groupSecretkeys[groupId].secretKeyObject &&
+      groupSecretkeys[groupId]?.timestamp &&
+      Date.now() - groupSecretkeys[groupId]?.timestamp <
+        TIME_MINUTES_20_IN_MILLISECONDS
+    ) {
+      secretKeyObject = groupSecretkeys[groupId].secretKeyObject;
     }
-    return tries.length
-      ? await decryptSingleWithEntriesAsync({ data64, entries: tries })
-      : null;
-  };
-  let candidates = candidatesOf(keys);
-  let opened = await openWith(candidates);
-  if (!opened && !refreshCache) {
-    // A list kept from an earlier read may lack a key another admin
-    // published since, also under a number it holds: it is read again once
-    // (at most once a minute, see qappGroupKeys.ts) and tried again.
-    const again = await loadQappGroupKeyList(
-      numericGroupId,
-      !!isAdmins,
-      false,
-      { keyNumber, notOpened: true }
-    );
-    if (again.entries !== keys.entries) {
-      keys = again;
-      candidates = candidatesOf(keys);
-      opened = await openWith(candidates);
+
+    if (secretKeyObject) {
+      const decodeForNumber = atob(data64);
+
+      // Extract the key (assuming it's always the first 10 characters)
+      const keyStr = decodeForNumber.slice(0, 10);
+
+      // Convert the key string back to a number
+      const highestKey = parseInt(keyStr, 10);
+      if (!secretKeyObject[highestKey]) {
+        secretKeyObject = null;
+      }
+    }
+    if (!secretKeyObject) {
+      const { names } = await getGroupAdmins(groupId);
+
+      const publish = await getPublishesFromAdmins(names, groupId);
+      if (publish === false)
+        throw new Error(
+          i18n.t('question:message.error.no_group_key', {
+            postProcess: 'capitalizeFirstChar',
+          })
+        );
+      const url = await createEndpoint(
+        `/arbitrary/DOCUMENT_PRIVATE/${publish.name}/${
+          publish.identifier
+        }?encoding=base64&rebuild=true`
+      );
+
+      const res = await fetch(url);
+      const resData = await res.text();
+      const decryptedKey: any = await decryptResource(resData, true);
+
+      const dataint8Array = base64ToUint8Array(decryptedKey.data);
+      const decryptedKeyToObject = uint8ArrayToObject(dataint8Array);
+      if (!validateSecretKey(decryptedKeyToObject))
+        throw new Error(
+          i18n.t('auth:message.error.invalid_secret_key', {
+            postProcess: 'capitalizeFirstChar',
+          })
+        );
+      secretKeyObject = decryptedKeyToObject;
+      groupSecretkeys[groupId] = {
+        secretKeyObject,
+        timestamp: Date.now(),
+      };
+    }
+  } else {
+    if (
+      !refreshCache &&
+      groupSecretkeys[`admins-${groupId}`] &&
+      groupSecretkeys[`admins-${groupId}`].secretKeyObject &&
+      groupSecretkeys[`admins-${groupId}`]?.timestamp &&
+      Date.now() - groupSecretkeys[`admins-${groupId}`]?.timestamp <
+        TIME_MINUTES_20_IN_MILLISECONDS
+    ) {
+      secretKeyObject = groupSecretkeys[`admins-${groupId}`].secretKeyObject;
+    }
+    if (!secretKeyObject) {
+      const { names } = await getGroupAdmins(groupId);
+
+      const publish = await getPublishesFromAdminsAdminSpace(names, groupId);
+      if (publish === false)
+        throw new Error(
+          i18n.t('question:message.error.no_group_key', {
+            postProcess: 'capitalizeFirstChar',
+          })
+        );
+      const url = await createEndpoint(
+        `/arbitrary/DOCUMENT_PRIVATE/${publish.name}/${
+          publish.identifier
+        }?encoding=base64&rebuild=true`
+      );
+
+      const res = await fetch(url);
+      const resData = await res.text();
+      const decryptedKey: any = await decryptResource(resData, true);
+
+      const dataint8Array = base64ToUint8Array(decryptedKey.data);
+      const decryptedKeyToObject = uint8ArrayToObject(dataint8Array);
+      if (!validateSecretKey(decryptedKeyToObject))
+        throw new Error(
+          i18n.t('auth:message.error.invalid_secret_key', {
+            postProcess: 'capitalizeFirstChar',
+          })
+        );
+      secretKeyObject = decryptedKeyToObject;
+      groupSecretkeys[`admins-${groupId}`] = {
+        secretKeyObject,
+        timestamp: Date.now(),
+      };
     }
   }
-  if (opened) return opened;
-  const reason = await failure();
-  if (reason) throw reason;
-  if (candidates.length === 0)
-    throw groupDataError('auth:message.error.find_secret_key');
-  throw groupDataError('question:message.error.decryption_failed');
+
+  const resGroupDecryptResource = decryptSingle({
+    data64,
+    secretKeyObject: secretKeyObject,
+    skipDecodeBase64: true,
+  });
+  if (resGroupDecryptResource) {
+    return resGroupDecryptResource;
+  } else {
+    throw new Error(
+      i18n.t('question:message.error.encrypt', {
+        postProcess: 'capitalizeFirstChar',
+      })
+    );
+  }
 };
 
 export const encryptDataWithSharingKey = async (data, sender) => {
@@ -1477,7 +1316,7 @@ export const decryptDataWithSharingKey = async (data, sender) => {
   return base64ToObject.data;
 };
 
-export const getHostedData = async (data, isFromExtension, appInfo?) => {
+export const getHostedData = async (data, isFromExtension) => {
   const isGateway = await isRunningGateway();
   if (isGateway) {
     throw new Error(
@@ -1492,8 +1331,7 @@ export const getHostedData = async (data, isFromExtension, appInfo?) => {
         postProcess: 'capitalizeFirstChar',
       }),
     },
-    isFromExtension,
-    appInfo
+    isFromExtension
   );
   const { accepted } = resPermission;
 
@@ -1520,7 +1358,7 @@ export const getHostedData = async (data, isFromExtension, appInfo?) => {
   }
 };
 
-export const deleteHostedData = async (data, isFromExtension, appInfo?) => {
+export const deleteHostedData = async (data, isFromExtension) => {
   const isGateway = await isRunningGateway();
   if (isGateway) {
     throw new Error(
@@ -1543,8 +1381,7 @@ export const deleteHostedData = async (data, isFromExtension, appInfo?) => {
         postProcess: 'capitalizeFirstChar',
       }),
     },
-    isFromExtension,
-    appInfo
+    isFromExtension
   );
   const { accepted } = resPermission;
 
@@ -1654,21 +1491,6 @@ export const decryptData = async (data) => {
   );
 };
 
-// DECRYPT_DATA for a Q-App: decryptData, except that a group's key list stays
-// in Hub. Q-Apps use those keys through ENCRYPT_QORTAL_GROUP_DATA and
-// DECRYPT_QORTAL_GROUP_DATA.
-export const decryptDataForQapp = async (data) => {
-  const decrypted = await decryptData(data);
-  if (holdsGroupKeyList(decrypted)) {
-    throw new Error(
-      i18n.t('question:message.error.group_key_not_for_apps', {
-        postProcess: 'capitalizeFirstChar',
-      })
-    );
-  }
-  return decrypted;
-};
-
 export const getListItems = async (data, appInfo, isFromExtension) => {
   const isGateway = await isRunningGateway();
   if (isGateway) {
@@ -1693,7 +1515,6 @@ export const getListItems = async (data, appInfo, isFromExtension) => {
     });
     throw new Error(errorMsg);
   }
-  const listPath = listNamePathSegment(data.list_name);
   const value = (await getPermission('qAPPAutoLists')) || false;
 
   let skip = false;
@@ -1725,18 +1546,16 @@ export const getListItems = async (data, appInfo, isFromExtension) => {
           }),
         },
       },
-      isFromExtension,
-      appInfo,
-      alreadyAllowed(appInfo, 'GET_LIST_ITEMS', 'qAPPAutoLists')
+      isFromExtension
     );
     const { accepted, checkbox1 } = resPermission;
     acceptedVar = accepted;
     checkbox1Var = checkbox1;
-    if (checkbox1) setPermission('qAPPAutoLists', checkbox1);
+    setPermission('qAPPAutoLists', checkbox1);
   }
 
   if (acceptedVar || skip) {
-    const url = await createEndpoint(`/lists/${listPath}`);
+    const url = await createEndpoint(`/lists/${data.list_name}`);
     const response = await fetch(url);
     if (!response.ok)
       throw new Error(
@@ -1756,7 +1575,7 @@ export const getListItems = async (data, appInfo, isFromExtension) => {
   }
 };
 
-export const addListItems = async (data, isFromExtension, appInfo?) => {
+export const addListItems = async (data, isFromExtension) => {
   const isGateway = await isRunningGateway();
   if (isGateway) {
     throw new Error(
@@ -1783,7 +1602,6 @@ export const addListItems = async (data, isFromExtension, appInfo?) => {
 
   const items = data.items;
   const list_name = data.list_name;
-  const listPath = listNamePathSegment(list_name);
 
   const resPermission = await getUserPermission(
     {
@@ -1793,13 +1611,12 @@ export const addListItems = async (data, isFromExtension, appInfo?) => {
       }),
       highlightedText: items.join(', '),
     },
-    isFromExtension,
-    appInfo
+    isFromExtension
   );
   const { accepted } = resPermission;
 
   if (accepted) {
-    const url = await createEndpoint(`/lists/${listPath}`);
+    const url = await createEndpoint(`/lists/${list_name}`);
     const body = {
       items: items,
     };
@@ -1834,7 +1651,7 @@ export const addListItems = async (data, isFromExtension, appInfo?) => {
   }
 };
 
-export const deleteListItems = async (data, isFromExtension, appInfo?) => {
+export const deleteListItems = async (data, isFromExtension) => {
   const isGateway = await isRunningGateway();
   if (isGateway) {
     throw new Error(
@@ -1869,7 +1686,6 @@ export const deleteListItems = async (data, isFromExtension, appInfo?) => {
   const item = data?.item;
   const items = data?.items;
   const list_name = data.list_name;
-  const listPath = listNamePathSegment(list_name);
 
   const resPermission = await getUserPermission(
     {
@@ -1879,13 +1695,12 @@ export const deleteListItems = async (data, isFromExtension, appInfo?) => {
       }),
       highlightedText: items ? JSON.stringify(items) : item,
     },
-    isFromExtension,
-    appInfo
+    isFromExtension
   );
   const { accepted } = resPermission;
 
   if (accepted) {
-    const url = await createEndpoint(`/lists/${listPath}`);
+    const url = await createEndpoint(`/lists/${list_name}`);
     const body = {
       items: items || [item],
     };
@@ -1920,102 +1735,6 @@ export const deleteListItems = async (data, isFromExtension, appInfo?) => {
   }
 };
 
-/**
- * A publish request's app fee: plain decimals only ("0x10", "1e3" are
- * refused). There is no app fee when it is zero or the request names no
- * recipient for it.
- */
-function readAppFee(data: any): {
-  appFee: ParsedAmount | null;
-  hasAppFee: boolean;
-} {
-  const appFee = data?.appFee
-    ? parseDecimalAmount(data.appFee, { allowZero: true })
-    : null;
-  const hasAppFee =
-    !!appFee && appFee.atomic > BigInt(0) && !!data?.appFeeRecipient;
-  return { appFee, hasAppFee };
-}
-
-/**
- * Before the publish dialog: resolves the app fee's recipient and reads the
- * PAYMENT fee, which may not be above the ceiling. The dialog shows the app
- * fee with that fee, names who gets it and asks for "I have read this
- * request"; after the publish, `payment` pays that address the parsed amount
- * with that fee.
- */
-async function prepareAppFee(appFee: ParsedAmount, appFeeRecipient: unknown) {
-  const recipient = await resolveRecipient(appFeeRecipient);
-  const paymentFee = checkValueTransferFee((await getFee('PAYMENT')).fee);
-  const paymentFeeAtomic = parseDecimalAmount(paymentFee, {
-    allowZero: true,
-  }).atomic;
-  return {
-    payment: {
-      amount: appFee.value,
-      receiver: recipient.address,
-      approvedFee: paymentFee,
-    },
-    dialogValues: {
-      appFee: formatAtomicAmount(appFee.atomic + paymentFeeAtomic),
-      checkbox1: {
-        value: true,
-        label: i18n.t('question:accept_app_fee_to', {
-          recipient: recipientDisplayLabel(recipient),
-          postProcess: 'capitalizeFirstChar',
-        }),
-      },
-      confirmCheckbox: true,
-    },
-  };
-}
-
-/**
- * Pays a Q-App's app fee after its publish went through. The publish has
- * already been reported to the Q-App, so a payment that fails or is refused
- * (for example a node fee above the one the dialog showed), or one the node's
- * answer doesn't show as sent, is told to the user instead.
- */
-export function payAppFeeAfterPublish(payment: {
-  amount: unknown;
-  receiver: string;
-  approvedFee: unknown;
-}): Promise<void> {
-  const tellUser = (reason: string) => {
-    console.warn('[app fee] payment not sent', reason);
-    executeEvent('openGlobalSnackBar', {
-      message: i18n.t('question:message.error.app_fee_not_sent', {
-        error: reason,
-        postProcess: 'capitalizeFirstChar',
-      }),
-      type: 'error',
-      duration: 8000,
-    });
-  };
-  return sendCoinFunc({ ...payment }, true).then(
-    (result) => {
-      if (result?.res?.success) return;
-      if (result?.res?.outcome === 'unknown') {
-        // It may have gone through: the user checks before paying again.
-        console.warn('[app fee] the node did not say whether it was sent');
-        executeEvent('openGlobalSnackBar', {
-          message: i18n.t('question:message.error.app_fee_outcome_unknown', {
-            postProcess: 'capitalizeFirstChar',
-          }),
-          type: 'warning',
-          duration: 8000,
-        });
-        return;
-      }
-      const message = (result?.res?.data as { message?: unknown })?.message;
-      tellUser(typeof message === 'string' ? message : '');
-    },
-    (error) => {
-      tellUser(typeof error?.message === 'string' ? error.message : '');
-    }
-  );
-}
-
 export const publishQDNResource = async (
   data: any,
   sender,
@@ -2045,7 +1764,10 @@ export const publishQDNResource = async (
     );
   }
 
-  if (isGroupKeyFileIdentifier(data.identifier)) {
+  if (
+    typeof data.identifier === 'string' &&
+    data.identifier.trim().startsWith('symmetric-qchat-group-')
+  ) {
     throw new Error(
       i18n.t('group:message.generic.invalid_data', {
         postProcess: 'capitalizeFirstChar',
@@ -2055,9 +1777,13 @@ export const publishQDNResource = async (
 
   // Use "default" if user hasn't specified an identifier
   const service = data.service;
-  const { appFee, hasAppFee } = readAppFee(data);
-  const registeredName =
-    data?.name || (await nameToPublishUnder(appInfo?.tabId));
+  const appFee = data?.appFee ? +data.appFee : undefined;
+  const appFeeRecipient = data?.appFeeRecipient;
+  let hasAppFee = false;
+  if (appFee && appFee > 0 && appFeeRecipient) {
+    hasAppFee = true;
+  }
+  const registeredName = data?.name || (await getNameInfo());
   const name = registeredName;
   if (!name) {
     throw new Error(
@@ -2176,15 +1902,18 @@ export const publishQDNResource = async (
   const fee = await getFee('ARBITRARY');
 
   const handleDynamicValues = {};
-  // Resolved and checked before asking: the dialog names who gets the app fee,
-  // and the payment after the publish uses that address and that fee.
-  let appFeePayment = null;
   if (hasAppFee) {
-    const prepared = await prepareAppFee(appFee, data.appFeeRecipient);
-    appFeePayment = prepared.payment;
-    Object.assign(handleDynamicValues, prepared.dialogValues);
+    const feePayment = await getFee('PAYMENT');
+
+    ((handleDynamicValues['appFee'] = +appFee + +feePayment.fee),
+      (handleDynamicValues['checkbox1'] = {
+        value: true,
+        label: i18n.t('question:accept_app_fee', {
+          postProcess: 'capitalizeFirstChar',
+        }),
+      }));
   }
-  if (data?.encrypt) {
+  if (!!data?.encrypt) {
     handleDynamicValues['highlightedText'] = `isEncrypted: ${!!data.encrypt}`;
   }
 
@@ -2194,26 +1923,11 @@ export const publishQDNResource = async (
     appInfo?.name &&
     hasSessionPermission(appInfo.tabId, appInfo.name, 'PUBLISH_QDN_RESOURCE');
 
-  // A session grant covers the publish. It does not cover the app fee, which is
-  // a separate amount of QORT leaving the wallet that the user has never been
-  // shown. Skipping the dialog on a grant meant the fee was never displayed and
-  // `checkbox1Var` stayed false, so the branch that pays the app fee was skipped
-  // too: the app was silently never paid. With an app fee the dialog is always
-  // shown.
-  let acceptVar = (hasPermission && !hasAppFee) || false;
+  let acceptVar = hasPermission || false;
   let checkbox1Var = false;
-  // The app's budget's hold, or the publish approved in the window, kept
-  // track of so no budget publishes the same resource meanwhile.
-  let budgetTicket = null;
-  if (!hasPermission || hasAppFee) {
-    const resPermission = await askUnlessBudgeted({
-      appInfo,
-      kind: 'publish',
-      fee: fee.fee,
-      resources: [{ service, name, identifier }],
-      // A publish with an app fee always asks.
-      allowed: !hasAppFee,
-      payload: {
+  if (!hasPermission) {
+    const resPermission = await getUserPermission(
+      {
         text1: i18n.t('question:permission.publish_qdn', {
           postProcess: 'capitalizeFirstChar',
         }),
@@ -2223,13 +1937,9 @@ export const publishQDNResource = async (
         fee: fee.fee,
         ...handleDynamicValues,
       },
-      ask: (payload, isAlreadyAllowed) =>
-        getUserPermission(payload, isFromExtension, appInfo, isAlreadyAllowed),
-      resourcesOnNode: (resources) =>
-        resourcesOnNode(resources, createEndpoint),
-    });
-    budgetTicket = resPermission.ticket;
-    const { accepted, checkbox1 = false } = resPermission.answer || {
+      isFromExtension
+    );
+    const { accepted, checkbox1 = false } = resPermission || {
       accepted: false,
       checkbox1: false,
     };
@@ -2266,25 +1976,20 @@ export const publishQDNResource = async (
         tag5,
         apiVersion: 2,
         withFee: true,
-        // The fee the window showed, or the fee the budget counted when it
-        // paid, in the atomic unit `publishData` sends to Core as `?fee=`.
-        feeAmount: budgetTicket?.paid
-          ? Number(budgetTicket.fee)
-          : Number(parseDecimalAmount(fee.fee, { allowZero: true }).atomic),
         encryption: isStreamedEncryption ? encryption : null,
-        // Signed by the account whose budget took the publish, or not at all.
-        beforeSigning: (publicKey: string) =>
-          checkBudgetSigner(budgetTicket, publicKey),
       });
-      budgetTicket?.done({ service, name, identifier });
-      if (resPublish?.signature && appFeePayment && checkbox1Var) {
-        void payAppFeeAfterPublish(appFeePayment);
+      if (resPublish?.signature && hasAppFee && checkbox1Var) {
+        sendCoinFunc(
+          {
+            amount: appFee,
+            receiver: appFeeRecipient,
+          },
+          true
+        );
       }
       return resPublish;
     } catch (error) {
       throw new Error(error?.message || 'Upload failed');
-    } finally {
-      budgetTicket?.release();
     }
   } else {
     throw new Error(
@@ -2315,6 +2020,20 @@ export const checkArrrSyncStatus = async (seed) => {
       res = await response.text();
     }
 
+    res = pirateWalletResult(
+      res,
+      response.ok,
+      i18n.t('question:message.error.fetch_wallet', {
+        postProcess: 'capitalizeFirstChar',
+      })
+    );
+    if (typeof res !== 'string') {
+      throw new Error(
+        i18n.t('question:message.error.fetch_wallet', {
+          postProcess: 'capitalizeFirstChar',
+        })
+      );
+    }
     if (res.indexOf('<') > -1 || res !== 'Synchronized') {
       // Wait 2 seconds before trying again
       await new Promise((resolve) =>
@@ -2377,8 +2096,11 @@ export const publishMultipleQDNResources = async (
     );
   }
 
-  const hasForbiddenIdentifier = resources.some((resource) =>
-    isGroupKeyFileIdentifier(resource?.identifier)
+  const FORBIDDEN_IDENTIFIER_PREFIX = 'symmetric-qchat-group-';
+  const hasForbiddenIdentifier = resources.some(
+    (resource) =>
+      typeof resource?.identifier === 'string' &&
+      resource.identifier.trim().startsWith(FORBIDDEN_IDENTIFIER_PREFIX)
   );
   if (hasForbiddenIdentifier) {
     throw new Error(
@@ -2483,7 +2205,7 @@ export const publishMultipleQDNResources = async (
   }
 
   const fee = await getFee('ARBITRARY');
-  const registeredName = await nameToPublishUnder(appInfo?.tabId);
+  const registeredName = await getNameInfo();
 
   const name = registeredName;
 
@@ -2503,16 +2225,27 @@ export const publishMultipleQDNResources = async (
       );
   });
 
-  const { appFee, hasAppFee } = readAppFee(data);
+  const appFee = data?.appFee ? +data.appFee : undefined;
+  const appFeeRecipient = data?.appFeeRecipient;
+  let hasAppFee = false;
 
-  // Resolved and checked before asking: the dialog names who gets the app fee,
-  // and the payment after the publish uses that address and that fee.
-  let appFeePayment = null;
+  if (appFee && appFee > 0 && appFeeRecipient) {
+    hasAppFee = true;
+  }
+
+  let paymentFeeAmount = 0;
   const handleDynamicValues = {};
   if (hasAppFee) {
-    const prepared = await prepareAppFee(appFee, data.appFeeRecipient);
-    appFeePayment = prepared.payment;
-    Object.assign(handleDynamicValues, prepared.dialogValues);
+    const feePayment = await getFee('PAYMENT');
+    paymentFeeAmount = +feePayment.fee;
+
+    ((handleDynamicValues['appFee'] = +appFee + +feePayment.fee),
+      (handleDynamicValues['checkbox1'] = {
+        value: true,
+        label: i18n.t('question:accept_app_fee', {
+          postProcess: 'capitalizeFirstChar',
+        }),
+      }));
   }
   if (data?.encrypt) {
     handleDynamicValues['highlightedText'] = `isEncrypted: ${!!data.encrypt}`;
@@ -2520,7 +2253,8 @@ export const publishMultipleQDNResources = async (
 
   const totalRequiredQort =
     resources.length * +fee.fee +
-    (appFeePayment ? +appFeePayment.approvedFee + appFeePayment.amount : 0);
+    paymentFeeAmount +
+    (hasAppFee && appFee ? +appFee : 0);
   const balance = await getBalanceInfo();
   if (+balance < totalRequiredQort) {
     throw new Error(
@@ -2540,28 +2274,11 @@ export const publishMultipleQDNResources = async (
       'PUBLISH_MULTIPLE_QDN_RESOURCES'
     );
 
-  // As in the single-resource path: a grant covers the publish, not the app fee.
-  // Skipping the dialog on a grant hid the fee and left `checkbox1Var` false, so
-  // the app fee was never paid.
-  let acceptVar = (hasPermission && !hasAppFee) || false;
+  let acceptVar = hasPermission || false;
   let checkbox1Var = false;
-  // The app's budget's hold, or the publishes approved in the window, kept
-  // track of so no budget publishes the same resources meanwhile.
-  let budgetTicket = null;
-  if (!hasPermission || hasAppFee) {
-    const resPermission = await askUnlessBudgeted({
-      appInfo,
-      kind: 'publish',
-      count: resources.length,
-      fee: fee.fee,
-      resources: resources.map((resource) => ({
-        service: resource?.service,
-        name: resource?.name || name,
-        identifier: resource?.identifier,
-      })),
-      // A publish with an app fee always asks.
-      allowed: !hasAppFee,
-      payload: {
+  if (!hasPermission) {
+    const resPermission = await getUserPermission(
+      {
         text1: i18n.t('question:permission.publish_qdn', {
           postProcess: 'capitalizeFirstChar',
         }),
@@ -2577,13 +2294,9 @@ export const publishMultipleQDNResources = async (
         fee: +fee.fee * resources.length,
         ...handleDynamicValues,
       },
-      ask: (payload, isAlreadyAllowed) =>
-        getUserPermission(payload, isFromExtension, appInfo, isAlreadyAllowed),
-      resourcesOnNode: (resourcesToCheck) =>
-        resourcesOnNode(resourcesToCheck, createEndpoint),
-    });
-    budgetTicket = resPermission.ticket;
-    const { accepted, checkbox1 = false } = resPermission.answer || {
+      isFromExtension
+    );
+    const { accepted, checkbox1 = false } = resPermission || {
       accepted: false,
       checkbox1: false,
     };
@@ -2607,24 +2320,11 @@ export const publishMultipleQDNResources = async (
     reason: string;
     identifier: any;
     service: any;
-    name?: string;
   };
 
   const failedPublishesIdentifiers: FailedPublish[] = [];
   const publishedResponses = [];
-  // Set when the account changed before a resource the budget pays for was
-  // signed: the resources after it aren't published either.
-  let accountChanged: BudgetAccountChangedError | null = null;
   for (const resource of resources) {
-    if (accountChanged) {
-      failedPublishesIdentifiers.push({
-        reason: accountChanged.message,
-        identifier: resource.identifier,
-        service: resource.service,
-        name: resource?.name || name,
-      });
-      continue;
-    }
     try {
       const requiredFields = ['service'];
       const missingFields: string[] = [];
@@ -2779,20 +2479,8 @@ export const publishMultipleQDNResources = async (
           title,
           uploadType: dataType,
           withFee: true,
-          // The fee the window showed, or the fee the budget counted when it
-          // paid, in the atomic unit `publishData` sends to Core as `?fee=`.
-          feeAmount: budgetTicket?.paid
-            ? Number(budgetTicket.fee)
-            : Number(parseDecimalAmount(fee.fee, { allowZero: true }).atomic),
           appInfo,
           encryption: encryption || null,
-          beforeSigning: (publicKey: string) =>
-            checkBudgetSigner(budgetTicket, publicKey),
-        });
-        budgetTicket?.done({
-          service: resource.service,
-          name: resource?.name || name,
-          identifier: resource.identifier,
         });
         if (response?.signature) {
           publishedResponses.push(response);
@@ -2803,7 +2491,6 @@ export const publishMultipleQDNResources = async (
           }, TIME_SECONDS_1_IN_MILLISECONDS);
         });
       } catch (error) {
-        if (error instanceof BudgetAccountChangedError) accountChanged = error;
         const errorMsg =
           error.message ||
           i18n.t('question:message.error.upload', {
@@ -2829,9 +2516,6 @@ export const publishMultipleQDNResources = async (
       });
     }
   }
-  // Each resource catches its own failure: what failed goes back to the
-  // budget.
-  budgetTicket?.release();
   if (failedPublishesIdentifiers.length > 0) {
     const obj = {
       message: i18n.t('question:message.error.resources_publish', {
@@ -2843,13 +2527,19 @@ export const publishMultipleQDNResources = async (
     };
     return obj;
   }
-  if (appFeePayment && checkbox1Var) {
-    void payAppFeeAfterPublish(appFeePayment);
+  if (hasAppFee && checkbox1Var) {
+    sendCoinFunc(
+      {
+        amount: appFee,
+        receiver: appFeeRecipient,
+      },
+      true
+    );
   }
   return publishedResponses;
 };
 
-export const voteOnPoll = async (data, isFromExtension, appInfo?) => {
+export const voteOnPoll = async (data, isFromExtension) => {
   const requiredFields = ['pollName', 'optionIndex'];
   const missingFields: string[] = [];
 
@@ -2905,9 +2595,7 @@ export const voteOnPoll = async (data, isFromExtension, appInfo?) => {
     const optionName = pollInfo.pollOptions[optionIndex].optionName;
     const resVoteOnPoll = await _voteOnPoll(
       { pollName, optionIndex, optionName },
-      isFromExtension,
-      false,
-      appInfo
+      isFromExtension
     );
     return resVoteOnPoll;
   } catch (error) {
@@ -2920,7 +2608,7 @@ export const voteOnPoll = async (data, isFromExtension, appInfo?) => {
   }
 };
 
-export const createPoll = async (data, isFromExtension, appInfo?) => {
+export const createPoll = async (data, isFromExtension) => {
   const requiredFields = [
     'pollName',
     'pollDescription',
@@ -2953,9 +2641,7 @@ export const createPoll = async (data, isFromExtension, appInfo?) => {
         pollDescription,
         options: pollOptions,
       },
-      isFromExtension,
-      false,
-      appInfo
+      isFromExtension
     );
     return resCreatePoll;
   } catch (error) {
@@ -3017,14 +2703,9 @@ export const sendChatMessage = async (data, isFromExtension, appInfo) => {
     skip = true;
   }
   let resPermission;
-  // Set when the app's budget allows this message instead of the window.
-  let budgetTicket = null;
   if (!skip) {
-    const asked = await askUnlessBudgeted({
-      appInfo,
-      kind: 'chat',
-      fee: null,
-      payload: {
+    resPermission = await getUserPermission(
+      {
         text1: i18n.t('question:permission.send_chat_message', {
           postProcess: 'capitalizeFirstChar',
         }),
@@ -3049,37 +2730,14 @@ export const sendChatMessage = async (data, isFromExtension, appInfo) => {
           }),
         },
       },
-      ask: (payload, isAlreadyAllowed) =>
-        getUserPermission(payload, isFromExtension, appInfo, isAlreadyAllowed),
-      alsoAllowed: alreadyAllowed(
-        appInfo,
-        null,
-        `qAPPSendChatMessage-${appInfo?.name}`
-      ),
-    });
-    resPermission = asked.answer;
-    budgetTicket = asked.ticket;
-  }
-  const { accepted = false, checkbox1 = false } = resPermission || {};
-  if (resPermission && accepted && checkbox1) {
-    setPermission(`qAPPSendChatMessage-${appInfo?.name}`, checkbox1);
-  }
-  if (!accepted && !skip) {
-    throw new Error(
-      i18n.t('question:message.generic.user_declined_send_message', {
-        postProcess: 'capitalizeFirstChar',
-      })
+      isFromExtension
     );
   }
-  try {
-    const sent = await sendTheMessage();
-    budgetTicket?.done(isRecipient ? { recipient } : { groupId });
-    return sent;
-  } finally {
-    budgetTicket?.release();
+  const { accepted = false, checkbox1 = false } = resPermission || {};
+  if (resPermission && accepted) {
+    setPermission(`qAPPSendChatMessage-${appInfo?.name}`, checkbox1);
   }
-
-  async function sendTheMessage() {
+  if (accepted || skip) {
     const tiptapJson = {
       type: 'doc',
       content: [
@@ -3143,8 +2801,7 @@ export const sendChatMessage = async (data, isFromExtension, appInfo) => {
       if (res?.error === 102) {
         key = '';
         hasPublicKey = false;
-      } else if (res !== false && res !== 'false') {
-        // Core answers the text "false" for an account with no key on chain.
+      } else if (res !== false) {
         key = res;
         hasPublicKey = true;
       } else {
@@ -3154,17 +2811,9 @@ export const sendChatMessage = async (data, isFromExtension, appInfo) => {
 
       if (!hasPublicKey && isRecipient) {
         throw new Error(
-          i18n.t('question:message.error.recipient_no_public_key', {
-            postProcess: 'capitalizeFirstChar',
-          })
+          'Cannot send an encrypted message to this user since they do not have their publickey on chain.'
         );
       }
-      // The message is encrypted to this key: it must belong to the recipient
-      // address.
-      key = assertPublicKeyForAddress(
-        typeof key === 'string' ? key : '',
-        recipient
-      );
       let _reference = new Uint8Array(64);
       self.crypto.getRandomValues(_reference);
 
@@ -3173,8 +2822,6 @@ export const sendChatMessage = async (data, isFromExtension, appInfo) => {
       let reference = Base58.encode(_reference);
       const resKeyPair = await getKeyPair();
       const parsedData = resKeyPair;
-      // Sent by the account whose budget took the message, or not at all.
-      checkBudgetSigner(budgetTicket, parsedData.publicKey);
       const uint8PrivateKey = Base58.decode(parsedData.privateKey);
       const uint8PublicKey = Base58.decode(parsedData.publicKey);
       const keyPair = {
@@ -3206,8 +2853,7 @@ export const sendChatMessage = async (data, isFromExtension, appInfo) => {
         chatBytes,
         difficulty
       );
-      // Again after the proof of work: signChatFunc signs at once.
-      checkBudgetSigner(budgetTicket, parsedData.publicKey);
+
       let _response = await signChatFunc(chatBytesArray, nonce, null, keyPair);
       if (_response?.error) {
         throw new Error(_response?.message);
@@ -3220,7 +2866,6 @@ export const sendChatMessage = async (data, isFromExtension, appInfo) => {
       let reference = Base58.encode(_reference);
       const resKeyPair = await getKeyPair();
       const parsedData = resKeyPair;
-      checkBudgetSigner(budgetTicket, parsedData.publicKey);
       const uint8PrivateKey = Base58.decode(parsedData.privateKey);
       const uint8PublicKey = Base58.decode(parsedData.publicKey);
       const keyPair = {
@@ -3258,8 +2903,7 @@ export const sendChatMessage = async (data, isFromExtension, appInfo) => {
         chatBytes,
         difficulty
       );
-      // Again after the proof of work: signChatFunc signs at once.
-      checkBudgetSigner(budgetTicket, parsedData.publicKey);
+
       let _response = await signChatFunc(chatBytesArray, nonce, null, keyPair);
       if (_response?.error) {
         throw new Error(_response?.message);
@@ -3272,6 +2916,12 @@ export const sendChatMessage = async (data, isFromExtension, appInfo) => {
         })
       );
     }
+  } else {
+    throw new Error(
+      i18n.t('question:message.generic.user_declined_send_message', {
+        postProcess: 'capitalizeFirstChar',
+      })
+    );
   }
 };
 
@@ -3330,9 +2980,7 @@ export const joinGroup = async (data, isFromExtension, appInfo?) => {
         highlightedText: `${groupInfo.groupName}`,
         fee: fee.fee,
       },
-      isFromExtension,
-      appInfo,
-      alreadyAllowed(appInfo, 'JOIN_GROUP')
+      isFromExtension
     );
     const { accepted } = resPermission || {
       accepted: false,
@@ -3373,30 +3021,16 @@ export const joinGroup = async (data, isFromExtension, appInfo?) => {
   }
 };
 
-export const saveFile = async (
-  data,
-  sender,
-  isFromExtension,
-  snackMethods,
-  appInfo?
-) => {
+export const saveFile = async (data, sender, isFromExtension, snackMethods) => {
   try {
     if (!data?.filename)
-      throw new Error(
-        i18n.t('question:message.error.missing_fields', {
-          fields: 'filename',
-          postProcess: 'capitalizeFirstChar',
-        })
-      );
+      throw new Error(i18n.t('question:message.error.missing_fields', {
+        fields: 'filename', postProcess: 'capitalizeFirstChar',
+      }));
 
     // Handle location-based downloads (streaming approach)
     if (data?.location) {
-      return await saveFileFromLocation(
-        data,
-        isFromExtension,
-        snackMethods,
-        appInfo
-      );
+      return await saveFileFromLocation(data, isFromExtension, snackMethods);
     }
     const requiredFields = ['filename', 'blob'];
     const missingFields: string[] = [];
@@ -3425,8 +3059,7 @@ export const saveFile = async (
         }),
         highlightedText: `${filename}`,
       },
-      isFromExtension,
-      appInfo
+      isFromExtension
     );
     const { accepted } = resPermission;
 
@@ -3489,12 +3122,7 @@ export const saveFile = async (
  * Downloads a file from QDN location with optional decryption
  * Uses streaming to avoid loading entire file into memory
  */
-async function saveFileFromLocation(
-  data,
-  isFromExtension,
-  snackMethods,
-  appInfo?
-) {
+async function saveFileFromLocation(data, isFromExtension, snackMethods) {
   const {
     filename,
     location,
@@ -3548,8 +3176,7 @@ async function saveFileFromLocation(
       }),
       highlightedText: isEncrypted ? `${filename} (encrypted)` : filename,
     },
-    isFromExtension,
-    appInfo
+    isFromExtension
   );
 
   if (!resPermission.accepted) {
@@ -3916,7 +3543,7 @@ async function saveFileFromLocation(
   }
 }
 
-export const deployAt = async (data, isFromExtension, appInfo?) => {
+export const deployAt = async (data, isFromExtension) => {
   const requiredFields = [
     'name',
     'description',
@@ -3945,24 +3572,17 @@ export const deployAt = async (data, isFromExtension, appInfo?) => {
   }
 
   try {
-    // Parsed here so the box the user ticks shows the amount the AT is funded
-    // with. `_deployAt` renders `amount` verbatim while DeployAtTransaction does
-    // Math.round(rAmount * 1e8): passing the raw value let '1e3' read as
-    // "1e3 QORT" and fund the AT with 1000 QORT. Zero is allowed because the
-    // required-fields check above treats `0` as present.
-    const parsedAmount = parseDecimalAmount(data.amount, { allowZero: true });
     const resDeployAt = await _deployAt(
       {
         name: data.name,
         description: data.description,
         tags: data.tags,
         creationBytes: data.creationBytes,
-        amount: parsedAmount.value,
+        amount: data.amount,
         assetId: data.assetId,
         atType: data.type,
       },
-      isFromExtension,
-      appInfo
+      isFromExtension
     );
     return resDeployAt;
   } catch (error) {
@@ -4036,18 +3656,12 @@ export const getUserWallet = async (data, isFromExtension, appInfo) => {
           }),
         },
       },
-      isFromExtension,
-      appInfo,
-      alreadyAllowed(
-        appInfo,
-        'GET_USER_WALLET',
-        `qAPPAutoGetUserWallet-${appInfo?.name}-${data.coin}`
-      )
+      isFromExtension
     );
   }
   const { accepted = false, checkbox1 = false } = resPermission || {};
 
-  if (resPermission && checkbox1) {
+  if (resPermission) {
     setPermission(
       `qAPPAutoGetUserWallet-${appInfo?.name}-${data.coin}`,
       checkbox1
@@ -4193,17 +3807,11 @@ export const getWalletBalance = async (
           }),
         },
       },
-      isFromExtension,
-      appInfo,
-      alreadyAllowed(
-        appInfo,
-        'GET_WALLET_BALANCE',
-        `qAPPAutoWalletBalance-${appInfo?.name}-${data.coin}`
-      )
+      isFromExtension
     );
   }
   const { accepted = false, checkbox1 = false } = resPermission || {};
-  if (resPermission && checkbox1) {
+  if (resPermission) {
     setPermission(
       `qAPPAutoWalletBalance-${appInfo?.name}-${data.coin}`,
       checkbox1
@@ -4421,7 +4029,6 @@ export const getUserWalletInfo = async (data, isFromExtension, appInfo) => {
       })
     );
   }
-  const coinPath = foreignCoinPathSegment(data.coin);
   const value =
     (await getPermission(`getUserWalletInfo-${appInfo?.name}-${data.coin}`)) ||
     false;
@@ -4456,18 +4063,12 @@ export const getUserWalletInfo = async (data, isFromExtension, appInfo) => {
           }),
         },
       },
-      isFromExtension,
-      appInfo,
-      alreadyAllowed(
-        appInfo,
-        'GET_USER_WALLET_INFO',
-        `getUserWalletInfo-${appInfo?.name}-${data.coin}`
-      )
+      isFromExtension
     );
   }
   const { accepted = false, checkbox1 = false } = resPermission || {};
 
-  if (resPermission && checkbox1) {
+  if (resPermission) {
     setPermission(`getUserWalletInfo-${appInfo?.name}-${data.coin}`, checkbox1);
   }
 
@@ -4475,7 +4076,9 @@ export const getUserWalletInfo = async (data, isFromExtension, appInfo) => {
     let coin = data.coin;
     let walletKeys = await getUserWalletFunc(coin);
 
-    const _url = await createEndpoint(`/crosschain/${coinPath}/addressinfos`);
+    const _url = await createEndpoint(
+      `/crosschain/` + data.coin.toLowerCase() + `/addressinfos`
+    );
     let _body = { xpub58: walletKeys['publickey'] };
     try {
       const response = await fetch(_url, {
@@ -4540,7 +4143,6 @@ export const getUserWalletTransactions = async (
     });
     throw new Error(errorMsg);
   }
-  const coinPath = foreignCoinPathSegment(data.coin);
 
   const value =
     (await getPermission(
@@ -4581,18 +4183,12 @@ export const getUserWalletTransactions = async (
           }),
         },
       },
-      isFromExtension,
-      appInfo,
-      alreadyAllowed(
-        appInfo,
-        'GET_USER_WALLET_TRANSACTIONS',
-        `getUserWalletTransactions-${appInfo?.name}-${data.coin}`
-      )
+      isFromExtension
     );
   }
   const { accepted = false, checkbox1 = false } = resPermission || {};
 
-  if (resPermission && checkbox1) {
+  if (resPermission) {
     setPermission(
       `getUserWalletTransactions-${appInfo?.name}-${data.coin}`,
       checkbox1
@@ -4612,7 +4208,7 @@ export const getUserWalletTransactions = async (
     }
 
     const _url = await createEndpoint(
-      `/crosschain/${coinPath}/wallettransactions`
+      `/crosschain/` + data.coin.toLowerCase() + `/wallettransactions`
     );
     const _body = publicKey;
     try {
@@ -4674,7 +4270,7 @@ export const getCrossChainServerInfo = async (data) => {
     });
     throw new Error(errorMsg);
   }
-  const _url = `/crosschain/${foreignCoinPathSegment(data.coin)}/serverinfos`;
+  const _url = `/crosschain/` + data.coin.toLowerCase() + `/serverinfos`;
   try {
     const url = await createEndpoint(_url);
     const response = await fetch(url);
@@ -4744,7 +4340,7 @@ export const startCrossChainServer = async (
     });
     throw new Error(errorMsg);
   }
-  const coin = foreignCoinPathSegment(data.coin);
+  const coin = data.coin.toLowerCase();
   const url = `/crosschain/${coin}/start`;
   try {
     const endpoint = await createEndpoint(url);
@@ -4857,9 +4453,8 @@ export const getForeignFee = async (data) => {
     throw new Error(errorMsg);
   }
 
-  const coin = foreignCoinPathSegment(data.coin);
-  const type = foreignFeeType(data.type);
-  const url = `/crosschain/${coin}/${type}`;
+  const { coin, type } = data;
+  const url = `/crosschain/${coin.toLowerCase()}/${type}`;
 
   try {
     const endpoint = await createEndpoint(url);
@@ -4930,11 +4525,9 @@ export const updateForeignFee = async (data, isFromExtension, appInfo?) => {
   }
 
   const { coin, type, value } = data;
-  const coinPath = foreignCoinPathSegment(coin);
-  const feeType = foreignFeeType(type);
 
   const text3 =
-    feeType === 'feerequired'
+    type === 'feerequired'
       ? i18n.t('question:sats', {
           amount: value,
           postProcess: 'capitalizeFirstChar',
@@ -4944,7 +4537,7 @@ export const updateForeignFee = async (data, isFromExtension, appInfo?) => {
           postProcess: 'capitalizeFirstChar',
         });
   const text4 =
-    feeType === 'feerequired'
+    type === 'feerequired'
       ? i18n.t('question:message.generic.calculate_fee', {
           amount: value,
           rate: calculateRateFromFee(value, 300),
@@ -4966,7 +4559,7 @@ export const updateForeignFee = async (data, isFromExtension, appInfo?) => {
         text1: i18n.t('question:permission.update_foreign_fee', {
           postProcess: 'capitalizeFirstChar',
         }),
-        text2: `type: ${feeType === 'feerequired' ? 'unlocking' : 'locking'}`,
+        text2: `type: ${type === 'feerequired' ? 'unlocking' : 'locking'}`,
         text3: i18n.t('question:value', {
           value: text3,
           postProcess: 'capitalizeFirstChar',
@@ -4976,8 +4569,7 @@ export const updateForeignFee = async (data, isFromExtension, appInfo?) => {
           postProcess: 'capitalizeFirstChar',
         }),
       },
-      isFromExtension,
-      appInfo
+      isFromExtension
     );
     const { accepted } = resPermission || {
       accepted: false,
@@ -4994,7 +4586,7 @@ export const updateForeignFee = async (data, isFromExtension, appInfo?) => {
       })
     );
   }
-  const url = `/crosschain/${coinPath}/update${feeType}`;
+  const url = `/crosschain/${coin.toLowerCase()}/update${type}`;
   const valueStringified = JSON.stringify(+value);
 
   const endpoint = await createEndpoint(url);
@@ -5045,8 +4637,8 @@ export const getServerConnectionHistory = async (data) => {
     throw new Error(errorMsg);
   }
 
-  const coin = foreignCoinPathSegment(data.coin);
-  const url = `/crosschain/${coin}/serverconnectionhistory`;
+  const coin = data.coin.toLowerCase();
+  const url = `/crosschain/${coin.toLowerCase()}/serverconnectionhistory`;
 
   try {
     const endpoint = await createEndpoint(url); // Assuming createEndpoint is available
@@ -5120,7 +4712,6 @@ export const setCurrentForeignServer = async (
   }
 
   const { coin, host, port, type } = data;
-  const coinPath = foreignCoinPathSegment(coin);
 
   // Check for session permission
   const hasPermission =
@@ -5152,8 +4743,7 @@ export const setCurrentForeignServer = async (
           postProcess: 'capitalizeFirstChar',
         }),
       },
-      isFromExtension,
-      appInfo
+      isFromExtension
     );
 
     const { accepted } = resPermission || {
@@ -5177,7 +4767,7 @@ export const setCurrentForeignServer = async (
     connectionType: type,
   };
 
-  const url = `/crosschain/${coinPath}/setcurrentserver`;
+  const url = `/crosschain/${coin.toLowerCase()}/setcurrentserver`;
 
   const endpoint = await createEndpoint(url); // Assuming createEndpoint is available
   const response = await fetch(endpoint, {
@@ -5239,7 +4829,6 @@ export const addForeignServer = async (data, isFromExtension, appInfo?) => {
   }
 
   const { coin, host, port, type } = data;
-  const coinPath = foreignCoinPathSegment(coin);
 
   // Check for session permission
   const hasPermission =
@@ -5267,8 +4856,7 @@ export const addForeignServer = async (data, isFromExtension, appInfo?) => {
           postProcess: 'capitalizeFirstChar',
         }),
       },
-      isFromExtension,
-      appInfo
+      isFromExtension
     );
 
     const { accepted } = resPermission || {
@@ -5292,7 +4880,7 @@ export const addForeignServer = async (data, isFromExtension, appInfo?) => {
     connectionType: type,
   };
 
-  const url = `/crosschain/${coinPath}/addserver`;
+  const url = `/crosschain/${coin.toLowerCase()}/addserver`;
 
   const endpoint = await createEndpoint(url); // Assuming createEndpoint is available
   const response = await fetch(endpoint, {
@@ -5354,7 +4942,6 @@ export const removeForeignServer = async (data, isFromExtension, appInfo?) => {
   }
 
   const { coin, host, port, type } = data;
-  const coinPath = foreignCoinPathSegment(coin);
 
   // Check for session permission
   const hasPermission =
@@ -5382,8 +4969,7 @@ export const removeForeignServer = async (data, isFromExtension, appInfo?) => {
           postProcess: 'capitalizeFirstChar',
         }),
       },
-      isFromExtension,
-      appInfo
+      isFromExtension
     );
 
     const { accepted } = resPermission || {
@@ -5407,7 +4993,7 @@ export const removeForeignServer = async (data, isFromExtension, appInfo?) => {
     connectionType: type,
   };
 
-  const url = `/crosschain/${coinPath}/removeserver`;
+  const url = `/crosschain/${coin.toLowerCase()}/removeserver`;
 
   const endpoint = await createEndpoint(url); // Assuming createEndpoint is available
   const response = await fetch(endpoint, {
@@ -6010,7 +5596,7 @@ export const getNotificationSubscriptions = async (_payload, appInfo) => {
   });
 };
 
-export const sendCoin = async (data, isFromExtension, appInfo?) => {
+export const sendCoin = async (data, isFromExtension) => {
   const requiredFields =
     data.sendMax === true &&
     ['BTC', 'LTC', 'DOGE', 'DGB', 'RVN'].includes(data.coin)
@@ -6054,10 +5640,7 @@ export const sendCoin = async (data, isFromExtension, appInfo?) => {
     // TODO: prompt user to send. If they confirm, call `POST /crosschain/:coin/send`, or for QORT, broadcast a PAYMENT transaction
     // then set the response string from the core to the `response` variable (defined above)
     // If they decline, send back JSON that includes an `error` key, such as `{"error": "User declined request"}`
-    // Plain decimals only ("1e3", "0x10" are refused); the dialog shows the
-    // normalised amount that is signed.
-    const parsedAmount = parseDecimalAmount(data.amount);
-    const amount = parsedAmount.value;
+    const amount = Number(data.amount);
     const recipient = data?.recipient || data.destinationAddress;
 
     const url = await createEndpoint(`/addresses/balance/${address}`);
@@ -6082,38 +5665,33 @@ export const sendCoin = async (data, isFromExtension, appInfo?) => {
       throw new Error(errorMsg);
     }
 
-    // Compared in atomic units, all three of them. The previous form scaled the
-    // balance through toFixed(0) but left `Number(amount) * QORT_DECIMALS`
-    // unrounded, so `0.28 * 1e8` was 28000000.000000004 and a balance of exactly
-    // 0.29 with a 0.01 fee was refused as insufficient — the sum was one float
-    // ulp over the balance. `parsedAmount.atomic` is exact.
-    const walletBalanceAtomic = parseDecimalAmount(walletBalance, {
-      allowZero: true,
-    }).atomic;
-    // The fee the dialog shows: no fee above the ceiling is shown, and the
-    // payment refuses a node fee higher than this one. Kept as the node's
-    // decimal text, because that is what `approvedFee` carries downstream and
-    // what the dialog renders; only the comparison is atomic.
-    const fee: string = checkValueTransferFee(await sendQortFee());
-    const feeAtomic = parseDecimalAmount(fee, { allowZero: true }).atomic;
-    if (parsedAmount.atomic + feeAtomic > walletBalanceAtomic) {
+    const transformDecimals = (Number(walletBalance) * QORT_DECIMALS).toFixed(
+      0
+    );
+    const walletBalanceDecimals = Number(transformDecimals);
+    const amountDecimals = Number(amount) * QORT_DECIMALS;
+    const fee: number = await sendQortFee();
+    if (amountDecimals + fee * QORT_DECIMALS > walletBalanceDecimals) {
       const errorMsg = i18n.t('question:message.error.insufficient_funds', {
         postProcess: 'capitalizeFirstChar',
       });
       throw new Error(errorMsg);
     }
-    if (typeof recipient !== 'string' || recipient.trim().length === 0) {
+    if (amount <= 0) {
+      const errorMsg = i18n.t('core:message.error.invalid_amount', {
+        postProcess: 'capitalizeFirstChar',
+      });
+      throw new Error(errorMsg);
+    }
+    if (recipient.length === 0) {
       const errorMsg = i18n.t('question:message.error.empty_receiver', {
         postProcess: 'capitalizeFirstChar',
       });
       throw new Error(errorMsg);
     }
     if (!validateAddress(recipient) && hasInvisibleCharacters(recipient)) {
-      throw new RecipientInvisibleCharactersError();
+      throw new Error('Recipient name contains invisible characters');
     }
-    // A name is resolved before asking: the dialog shows the name and the full
-    // address, and that address is paid without a second lookup.
-    const resolvedRecipient = await resolveRecipient(recipient);
 
     const resPermission = await getUserPermission(
       {
@@ -6121,33 +5699,23 @@ export const sendCoin = async (data, isFromExtension, appInfo?) => {
           postProcess: 'capitalizeFirstChar',
         }),
         text2: i18n.t('question:to_recipient', {
-          recipient: recipientDisplayLabel(resolvedRecipient),
+          recipient: recipient,
           postProcess: 'capitalizeFirstChar',
         }),
-        highlightedText: `${parsedAmount.text} ${checkCoin}`,
+        highlightedText: `${amount} ${checkCoin}`,
         fee: fee,
         confirmCheckbox: true,
       },
-      isFromExtension,
-      appInfo
+      isFromExtension
     );
     const { accepted } = resPermission;
 
     if (accepted) {
       const makePayment = await sendCoinFunc(
-        {
-          amount,
-          password: null,
-          receiver: resolvedRecipient.address,
-          approvedFee: fee,
-        },
+        { amount, password: null, receiver: recipient },
         true
       );
-      // Only a payment the node's answer shows as sent resolves the request.
-      if (!makePayment.res?.success) {
-        throw paymentNotSentError(makePayment.res);
-      }
-      return makePayment.res.data;
+      return makePayment.res?.data;
     } else {
       throw codedQortalRequestError(
         USER_DECLINED_REQUEST_CODE,
@@ -6158,18 +5726,13 @@ export const sendCoin = async (data, isFromExtension, appInfo?) => {
     }
   } else if (['BTC', 'LTC', 'DOGE', 'DGB', 'RVN'].includes(checkCoin)) {
     return sendLocalForeignCoin(data, (payload) =>
-      getUserPermission(payload, isFromExtension, appInfo)
+      getUserPermission(payload, isFromExtension)
     );
   } else if (checkCoin === 'ARRR') {
     const amount = Number(data.amount);
     const recipient = data?.recipient || data.destinationAddress;
     const memo = data?.memo;
-    const arrrWalletBalance = await getWalletBalance(
-      { coin: checkCoin },
-      true,
-      undefined,
-      appInfo
-    );
+    const arrrWalletBalance = await getWalletBalance({ coin: checkCoin }, true);
 
     if (isNaN(Number(arrrWalletBalance))) {
       const errorMsg = i18n.t('question:message.error.fetch_balance_token', {
@@ -6196,10 +5759,8 @@ export const sendCoin = async (data, isFromExtension, appInfo?) => {
         text2: `To: ${recipient}`,
         highlightedText: `${amount} ${checkCoin}`,
         foreignFee: `${fee} ARRR`,
-        confirmCheckbox: true,
       },
-      isFromExtension,
-      appInfo
+      isFromExtension
     );
     const { accepted } = resPermission;
 
@@ -6221,19 +5782,19 @@ export const sendCoin = async (data, isFromExtension, appInfo?) => {
         },
         body: JSON.stringify(opts),
       });
-      if (!response.ok)
-        throw new Error(
-          i18n.t('question:message.error.send', {
-            postProcess: 'capitalizeFirstChar',
-          })
-        );
       let res;
       try {
         res = await response.clone().json();
       } catch (e) {
         res = await response.text();
       }
-      return res;
+      return pirateWalletResult(
+        res,
+        response.ok,
+        i18n.t('question:message.error.send', {
+          postProcess: 'capitalizeFirstChar',
+        })
+      );
     } else {
       throw new Error(
         i18n.t('question:message.generic.user_declined_request', {
@@ -6269,7 +5830,7 @@ const getBuyingFees = async (foreignBlockchain) => {
   };
 };
 
-export const createBuyOrder = async (data, isFromExtension, appInfo?) => {
+export const createBuyOrder = async (data, isFromExtension) => {
   const requiredFields = ['crosschainAtInfo', 'foreignBlockchain'];
   const missingFields: string[] = [];
   requiredFields.forEach((field) => {
@@ -6302,9 +5863,7 @@ export const createBuyOrder = async (data, isFromExtension, appInfo?) => {
 
   const atPromises = atAddresses.map((atAddress) =>
     requestQueueGetAtAddresses.enqueue(async () => {
-      const url = await createEndpoint(
-        `/crosschain/trade/${nodePathSegment(atAddress)}`
-      );
+      const url = await createEndpoint(`/crosschain/trade/${atAddress}`);
       const resAddress = await fetch(url);
       const resData = await resAddress.json();
       if (foreignBlockchain !== resData?.foreignBlockchain) {
@@ -6323,7 +5882,7 @@ export const createBuyOrder = async (data, isFromExtension, appInfo?) => {
     return fundLocalTrades(
       crosschainAtInfo,
       localTradeCoins[foreignBlockchain],
-      (payload) => getUserPermission(payload, isFromExtension, appInfo)
+      (payload) => getUserPermission(payload, isFromExtension)
     );
   }
 
@@ -6382,10 +5941,8 @@ export const createBuyOrder = async (data, isFromExtension, appInfo?) => {
             postProcess: 'capitalizeFirstChar',
           }),
         },
-        confirmCheckbox: true,
       },
-      isFromExtension,
-      appInfo
+      isFromExtension
     );
     const { accepted } = resPermission;
     if (accepted) {
@@ -6560,7 +6117,7 @@ const tradeBotCreateRequest = async (body, keyPair) => {
   }
 };
 
-export const createSellOrder = async (data, isFromExtension, appInfo?) => {
+export const createSellOrder = async (data, isFromExtension) => {
   const requiredFields = ['qortAmount', 'foreignBlockchain', 'foreignAmount'];
   const missingFields: string[] = [];
   requiredFields.forEach((field) => {
@@ -6604,10 +6161,8 @@ export const createSellOrder = async (data, isFromExtension, appInfo?) => {
           postProcess: 'capitalizeFirstChar',
         }),
         fee: '0.02',
-        confirmCheckbox: true,
       },
-      isFromExtension,
-      appInfo
+      isFromExtension
     );
     const { accepted } = resPermission;
     if (accepted) {
@@ -6651,7 +6206,7 @@ export const createSellOrder = async (data, isFromExtension, appInfo?) => {
   }
 };
 
-export const cancelSellOrder = async (data, isFromExtension, appInfo?) => {
+export const cancelSellOrder = async (data, isFromExtension) => {
   const requiredFields = ['atAddress'];
   const missingFields: string[] = [];
 
@@ -6669,9 +6224,7 @@ export const cancelSellOrder = async (data, isFromExtension, appInfo?) => {
     throw new Error(errorMsg);
   }
 
-  const url = await createEndpoint(
-    `/crosschain/trade/${nodePathSegment(data.atAddress)}`
-  );
+  const url = await createEndpoint(`/crosschain/trade/${data.atAddress}`);
   const resAddress = await fetch(url);
   const resData = await resAddress.json();
 
@@ -6698,8 +6251,7 @@ export const cancelSellOrder = async (data, isFromExtension, appInfo?) => {
         }),
         fee: fee.fee,
       },
-      isFromExtension,
-      appInfo
+      isFromExtension
     );
     const { accepted } = resPermission;
     if (accepted) {
@@ -6755,25 +6307,33 @@ export const openNewTab = async (data, isFromExtension) => {
     throw new Error(errorMsg);
   }
 
-  refuseWhileHubLocked();
-  // Every kind of qortal:// link: a Q-App or website, an app's page, or a
-  // group's link. Nothing it opens acts without asking (openQortalLink.ts).
-  // The link is text: anything else a Q-App sends is no link. A Q-App's or
-  // widget's group link only opens the join window, if none is open.
-  if (
-    typeof data.qortalLink === 'string' &&
-    (await openQortalLink(data.qortalLink, {
-      navigateIfAlreadyOpen: !!data.navigateIfAlreadyOpen,
-      fromApp: true,
-    }))
-  ) {
+  const res = extractComponents(data.qortalLink);
+  if (res) {
+    const { service, name, identifier, path } = res;
+    if (!service && !name)
+      throw new Error(
+        i18n.t('auth:message.error.invalid_qortal_link', {
+          postProcess: 'capitalizeFirstChar',
+        })
+      );
+    executeEvent('addTab', {
+      data: {
+        service,
+        name,
+        identifier,
+        path,
+        ...(data.navigateIfAlreadyOpen && { navigateIfAlreadyOpen: true }),
+      },
+    });
+    executeEvent('open-apps-mode', {});
     return true;
+  } else {
+    throw new Error(
+      i18n.t('auth:message.error.invalid_qortal_link', {
+        postProcess: 'capitalizeFirstChar',
+      })
+    );
   }
-  throw new Error(
-    i18n.t('auth:message.error.invalid_qortal_link', {
-      postProcess: 'capitalizeFirstChar',
-    })
-  );
 };
 
 export const openUserLookup = async (data) => {
@@ -6786,7 +6346,6 @@ export const openUserLookup = async (data) => {
     throw new Error(errorMsg);
   }
 
-  refuseWhileHubLocked();
   executeEvent('openUserLookupDrawer', {
     addressOrName: user,
   });
@@ -6831,9 +6390,7 @@ export const lockTab = async (data, isFromExtension, appInfo) => {
           postProcess: 'capitalizeFirstChar',
         }),
       },
-      isFromExtension,
-      appInfo,
-      alreadyAllowed(appInfo, 'LOCK_TAB')
+      isFromExtension
     );
 
     const { accepted } = resPermission || { accepted: false };
@@ -6861,7 +6418,7 @@ export const unlockTab = async (data, isFromExtension, appInfo) => {
   return true;
 };
 
-export const adminAction = async (data, isFromExtension, appInfo?) => {
+export const adminAction = async (data, isFromExtension) => {
   const requiredFields = ['type'];
   const missingFields: string[] = [];
   requiredFields.forEach((field) => {
@@ -6980,8 +6537,7 @@ export const adminAction = async (data, isFromExtension, appInfo?) => {
     {
       text1: permissionText,
     },
-    isFromExtension,
-    appInfo
+    isFromExtension
   );
 
   const { accepted } = resPermission;
@@ -7020,7 +6576,7 @@ export const adminAction = async (data, isFromExtension, appInfo?) => {
   }
 };
 
-export const signTransaction = async (data, isFromExtension, appInfo?) => {
+export const signTransaction = async (data, isFromExtension) => {
   const requiredFields = ['unsignedBytes'];
   const missingFields: string[] = [];
   requiredFields.forEach((field) => {
@@ -7058,21 +6614,6 @@ export const signTransaction = async (data, isFromExtension, appInfo?) => {
       })
     );
   const decodedData = await response.json();
-  // The requester built these bytes, so no node quoted the fee and there is no
-  // approval to compare against. Bound it anyway: otherwise a Q-App can have Hub
-  // sign a PAYMENT or TRANSFER_ASSET carrying any fee it likes. Refused before
-  // the prompt, so the user is never asked to approve a fee that will not be
-  // signed.
-  checkSignedTransactionFee(decodedData);
-  // A publish (ARBITRARY) goes out under the signer's name: never as a group
-  // key file.
-  if (isGroupKeyFileIdentifier(decodedData?.identifier)) {
-    throw new Error(
-      i18n.t('group:message.generic.invalid_data', {
-        postProcess: 'capitalizeFirstChar',
-      })
-    );
-  }
   const resPermission = await getUserPermission(
     {
       text1: shouldProcess
@@ -7088,10 +6629,8 @@ export const signTransaction = async (data, isFromExtension, appInfo?) => {
       ),
       text2: `Tx type: ${decodedData.type}`,
       json: decodedData,
-      confirmCheckbox: true,
     },
-    isFromExtension,
-    appInfo
+    isFromExtension
   );
 
   const { accepted } = resPermission;
@@ -7271,7 +6810,7 @@ export const createAndCopyEmbedLink = async (data, isFromExtension) => {
   }
 };
 
-export const registerNameRequest = async (data, isFromExtension, appInfo?) => {
+export const registerNameRequest = async (data, isFromExtension) => {
   const requiredFields = ['name'];
   const missingFields: string[] = [];
   requiredFields.forEach((field) => {
@@ -7298,8 +6837,7 @@ export const registerNameRequest = async (data, isFromExtension, appInfo?) => {
       text2: data?.description,
       fee: fee.fee,
     },
-    isFromExtension,
-    appInfo
+    isFromExtension
   );
   const { accepted } = resPermission;
   if (accepted) {
@@ -7316,7 +6854,7 @@ export const registerNameRequest = async (data, isFromExtension, appInfo?) => {
   }
 };
 
-export const updateNameRequest = async (data, isFromExtension, appInfo?) => {
+export const updateNameRequest = async (data, isFromExtension) => {
   const requiredFields = ['newName', 'oldName'];
   const missingFields: string[] = [];
   requiredFields.forEach((field) => {
@@ -7344,8 +6882,7 @@ export const updateNameRequest = async (data, isFromExtension, appInfo?) => {
       text4: data?.description,
       fee: fee.fee,
     },
-    isFromExtension,
-    appInfo
+    isFromExtension
   );
   const { accepted } = resPermission;
   if (accepted) {
@@ -7360,7 +6897,7 @@ export const updateNameRequest = async (data, isFromExtension, appInfo?) => {
   }
 };
 
-export const leaveGroupRequest = async (data, isFromExtension, appInfo?) => {
+export const leaveGroupRequest = async (data, isFromExtension) => {
   const requiredFields = ['groupId'];
   const missingFields: string[] = [];
   requiredFields.forEach((field) => {
@@ -7407,8 +6944,7 @@ export const leaveGroupRequest = async (data, isFromExtension, appInfo?) => {
       highlightedText: `${groupInfo.groupName}`,
       fee: fee.fee,
     },
-    isFromExtension,
-    appInfo
+    isFromExtension
   );
   const { accepted } = resPermission;
   if (accepted) {
@@ -7423,7 +6959,7 @@ export const leaveGroupRequest = async (data, isFromExtension, appInfo?) => {
   }
 };
 
-export const inviteToGroupRequest = async (data, isFromExtension, appInfo?) => {
+export const inviteToGroupRequest = async (data, isFromExtension) => {
   const requiredFields = ['groupId', 'inviteTime', 'inviteeAddress'];
   const missingFields: string[] = [];
   requiredFields.forEach((field) => {
@@ -7480,8 +7016,7 @@ export const inviteToGroupRequest = async (data, isFromExtension, appInfo?) => {
       }),
       fee: fee.fee,
     },
-    isFromExtension,
-    appInfo
+    isFromExtension
   );
   const { accepted } = resPermission;
   if (accepted) {
@@ -7501,7 +7036,7 @@ export const inviteToGroupRequest = async (data, isFromExtension, appInfo?) => {
   }
 };
 
-export const kickFromGroupRequest = async (data, isFromExtension, appInfo?) => {
+export const kickFromGroupRequest = async (data, isFromExtension) => {
   const requiredFields = ['groupId', 'qortalAddress'];
   const missingFields: string[] = [];
   requiredFields.forEach((field) => {
@@ -7557,8 +7092,7 @@ export const kickFromGroupRequest = async (data, isFromExtension, appInfo?) => {
       }),
       fee: fee.fee,
     },
-    isFromExtension,
-    appInfo
+    isFromExtension
   );
   const { accepted } = resPermission;
   if (accepted) {
@@ -7578,7 +7112,7 @@ export const kickFromGroupRequest = async (data, isFromExtension, appInfo?) => {
   }
 };
 
-export const banFromGroupRequest = async (data, isFromExtension, appInfo?) => {
+export const banFromGroupRequest = async (data, isFromExtension) => {
   const requiredFields = ['groupId', 'qortalAddress'];
   const missingFields: string[] = [];
   requiredFields.forEach((field) => {
@@ -7635,8 +7169,7 @@ export const banFromGroupRequest = async (data, isFromExtension, appInfo?) => {
       }),
       fee: fee.fee,
     },
-    isFromExtension,
-    appInfo
+    isFromExtension
   );
   const { accepted } = resPermission;
   if (accepted) {
@@ -7657,11 +7190,7 @@ export const banFromGroupRequest = async (data, isFromExtension, appInfo?) => {
   }
 };
 
-export const cancelGroupBanRequest = async (
-  data,
-  isFromExtension,
-  appInfo?
-) => {
+export const cancelGroupBanRequest = async (data, isFromExtension) => {
   const requiredFields = ['groupId', 'qortalAddress'];
   const missingFields: string[] = [];
   requiredFields.forEach((field) => {
@@ -7717,8 +7246,7 @@ export const cancelGroupBanRequest = async (
       }),
       fee: fee.fee,
     },
-    isFromExtension,
-    appInfo
+    isFromExtension
   );
   const { accepted } = resPermission;
   if (accepted) {
@@ -7737,7 +7265,7 @@ export const cancelGroupBanRequest = async (
   }
 };
 
-export const addGroupAdminRequest = async (data, isFromExtension, appInfo?) => {
+export const addGroupAdminRequest = async (data, isFromExtension) => {
   const requiredFields = ['groupId', 'qortalAddress'];
   const missingFields: string[] = [];
   requiredFields.forEach((field) => {
@@ -7793,8 +7321,7 @@ export const addGroupAdminRequest = async (data, isFromExtension, appInfo?) => {
       }),
       fee: fee.fee,
     },
-    isFromExtension,
-    appInfo
+    isFromExtension
   );
   const { accepted } = resPermission;
   if (accepted) {
@@ -7813,11 +7340,7 @@ export const addGroupAdminRequest = async (data, isFromExtension, appInfo?) => {
   }
 };
 
-export const removeGroupAdminRequest = async (
-  data,
-  isFromExtension,
-  appInfo?
-) => {
+export const removeGroupAdminRequest = async (data, isFromExtension) => {
   const requiredFields = ['groupId', 'qortalAddress'];
   const missingFields: string[] = [];
   requiredFields.forEach((field) => {
@@ -7872,8 +7395,7 @@ export const removeGroupAdminRequest = async (
       }),
       fee: fee.fee,
     },
-    isFromExtension,
-    appInfo
+    isFromExtension
   );
   const { accepted } = resPermission;
   if (accepted) {
@@ -7892,11 +7414,7 @@ export const removeGroupAdminRequest = async (
   }
 };
 
-export const cancelGroupInviteRequest = async (
-  data,
-  isFromExtension,
-  appInfo?
-) => {
+export const cancelGroupInviteRequest = async (data, isFromExtension) => {
   const requiredFields = ['groupId', 'qortalAddress'];
   const missingFields: string[] = [];
   requiredFields.forEach((field) => {
@@ -7952,8 +7470,7 @@ export const cancelGroupInviteRequest = async (
       }),
       fee: fee.fee,
     },
-    isFromExtension,
-    appInfo
+    isFromExtension
   );
 
   const { accepted } = resPermission;
@@ -7974,7 +7491,7 @@ export const cancelGroupInviteRequest = async (
   }
 };
 
-export const createGroupRequest = async (data, isFromExtension, appInfo?) => {
+export const createGroupRequest = async (data, isFromExtension) => {
   const requiredFields = [
     'approvalThreshold',
     'groupName',
@@ -8015,8 +7532,7 @@ export const createGroupRequest = async (data, isFromExtension, appInfo?) => {
       }),
       fee: fee.fee,
     },
-    isFromExtension,
-    appInfo
+    isFromExtension
   );
   const { accepted } = resPermission;
   if (accepted) {
@@ -8038,7 +7554,7 @@ export const createGroupRequest = async (data, isFromExtension, appInfo?) => {
   }
 };
 
-export const updateGroupRequest = async (data, isFromExtension, appInfo?) => {
+export const updateGroupRequest = async (data, isFromExtension) => {
   const requiredFields = [
     'groupId',
     'newOwner',
@@ -8108,8 +7624,7 @@ export const updateGroupRequest = async (data, isFromExtension, appInfo?) => {
       }),
       fee: fee.fee,
     },
-    isFromExtension,
-    appInfo
+    isFromExtension
   );
   const { accepted } = resPermission;
   if (accepted) {
@@ -8221,7 +7736,7 @@ export const decryptAESGCMRequest = async (data, isFromExtension) => {
   }
 };
 
-export const sellNameRequest = async (data, isFromExtension, appInfo?) => {
+export const sellNameRequest = async (data, isFromExtension) => {
   const requiredFields = ['salePrice', 'nameForSale'];
   const missingFields: string[] = [];
   requiredFields.forEach((field) => {
@@ -8272,10 +7787,8 @@ export const sellNameRequest = async (data, isFromExtension, appInfo?) => {
         }
       ),
       fee: fee.fee,
-      confirmCheckbox: true,
     },
-    isFromExtension,
-    appInfo
+    isFromExtension
   );
   const { accepted } = resPermission;
   if (accepted) {
@@ -8293,11 +7806,7 @@ export const sellNameRequest = async (data, isFromExtension, appInfo?) => {
   }
 };
 
-export const cancelSellNameRequest = async (
-  data,
-  isFromExtension,
-  appInfo?
-) => {
+export const cancelSellNameRequest = async (data, isFromExtension) => {
   const requiredFields = ['nameForSale'];
   const missingFields: string[] = [];
   requiredFields.forEach((field) => {
@@ -8337,8 +7846,7 @@ export const cancelSellNameRequest = async (
       }),
       fee: fee.fee,
     },
-    isFromExtension,
-    appInfo
+    isFromExtension
   );
   const { accepted } = resPermission;
   if (accepted) {
@@ -8355,7 +7863,7 @@ export const cancelSellNameRequest = async (
   }
 };
 
-export const buyNameRequest = async (data, isFromExtension, appInfo?) => {
+export const buyNameRequest = async (data, isFromExtension) => {
   const requiredFields = ['nameForSale'];
   const missingFields: string[] = [];
   requiredFields.forEach((field) => {
@@ -8399,10 +7907,8 @@ export const buyNameRequest = async (data, isFromExtension, appInfo?) => {
         postProcess: 'capitalizeFirstChar',
       }),
       fee: fee.fee,
-      confirmCheckbox: true,
     },
-    isFromExtension,
-    appInfo
+    isFromExtension
   );
   const { accepted } = resPermission;
   if (accepted) {
@@ -8422,7 +7928,7 @@ export const buyNameRequest = async (data, isFromExtension, appInfo?) => {
 };
 
 let foreignFeeSigningInProgress = false;
-export const signForeignFees = async (_data, appInfo, isFromExtension) => {
+export const signForeignFees = async (_data, _appInfo, isFromExtension) => {
   if (foreignFeeSigningInProgress) {
     throw new Error(i18n.t('question:foreign_fees.busy'));
   }
@@ -8462,10 +7968,8 @@ export const signForeignFees = async (_data, appInfo, isFromExtension) => {
             text1: i18n.t('question:foreign_fees.approve'),
             highlightedText: i18n.t('question:foreign_fees.review'),
             json: fees,
-            confirmCheckbox: true,
           },
-          isFromExtension,
-          appInfo
+          isFromExtension
         );
         return accepted === true;
       },
@@ -8479,11 +7983,7 @@ export const signForeignFees = async (_data, appInfo, isFromExtension) => {
     foreignFeeSigningInProgress = false;
   }
 };
-export const multiPaymentWithPrivateData = async (
-  data,
-  isFromExtension,
-  appInfo?
-) => {
+export const multiPaymentWithPrivateData = async (data, isFromExtension) => {
   const requiredFields = ['payments', 'assetId'];
   requiredFields.forEach((field) => {
     if (data[field] === undefined || data[field] === null) {
@@ -8500,22 +8000,17 @@ export const multiPaymentWithPrivateData = async (
   const privateKey = parsedData.privateKey;
   const userPublicKey = parsedData.publicKey;
   const { fee: paymentFee } = await getFee('TRANSFER_ASSET');
-  // Each transfer's fee in the total the dialog shows: no fee above the
-  // ceiling is shown, and each transfer refuses a node fee higher than this.
-  checkValueTransferFee(paymentFee);
   const { fee: arbitraryFee } = await getFee('ARBITRARY');
 
   let name = null;
   const payments = data.payments;
-  const assetId = parseAssetId(data.assetId);
+  const assetId = data.assetId;
   const pendingTransactions = [];
   const pendingAdditionalArbitraryTxs = [];
   const additionalArbitraryTxsWithoutPayment =
     data?.additionalArbitraryTxsWithoutPayment || [];
-  let totalAtomic = BigInt(0);
-  let feeAtomic = BigInt(0);
-  const paymentFeeAtomic = feeToAtomic(paymentFee);
-  const arbitraryFeeAtomic = feeToAtomic(arbitraryFee);
+  let totalAmount = 0;
+  let fee = 0;
   for (const payment of payments) {
     const paymentRefId = uid.rnd();
     const requiredFieldsPayment = ['recipient', 'amount'];
@@ -8531,34 +8026,27 @@ export const multiPaymentWithPrivateData = async (
       }
     }
 
-    // Resolved before the dialog, which shows the name and the address; the
-    // transfer goes to this address.
-    const resolvedRecipient = await resolveRecipient(payment.recipient);
-    const confirmReceiver = resolvedRecipient.address;
-    // This request encrypts to the recipient's public key, and an AT has none.
-    // `isValidPaymentAddress` admits AT addresses (Core accepts them for a plain
-    // PAYMENT), so without this check the AT passed the recipient gate and the
-    // next line threw a *public key* error: the user was told their recipient had
-    // a key problem instead of that an AT cannot receive a private payment.
-    if (!isValidQortalAddress(confirmReceiver)) {
-      throw new InvalidRecipientError();
+    const confirmReceiver = await getNameOrAddress(payment.recipient);
+    if (confirmReceiver.error) {
+      throw new Error(
+        i18n.t('question:message.error.invalid_receiver', {
+          postProcess: 'capitalizeFirstChar',
+        })
+      );
     }
     const receiverPublicKey = await getPublicKey(confirmReceiver);
 
-    const parsedAmount = parseDecimalAmount(payment.amount);
-    const amount = parsedAmount.value;
+    const amount = +payment.amount.toFixed(8);
 
     pendingTransactions.push({
       type: 'PAYMENT',
       recipientAddress: confirmReceiver,
-      recipientLabel: recipientDisplayLabel(resolvedRecipient),
       amount: amount,
-      amountText: parsedAmount.text,
       paymentRefId,
     });
 
-    feeAtomic = feeAtomic + paymentFeeAtomic;
-    totalAtomic = totalAtomic + parsedAmount.atomic;
+    fee = fee + +paymentFee;
+    totalAmount = totalAmount + amount;
 
     if (payment.arbitraryTxs && payment.arbitraryTxs.length > 0) {
       for (const arbitraryTx of payment.arbitraryTxs) {
@@ -8575,17 +8063,8 @@ export const multiPaymentWithPrivateData = async (
           }
         }
 
-        // Published under the account's name: never as a group key file.
-        if (isGroupKeyFileIdentifier(arbitraryTx.identifier)) {
-          throw new Error(
-            i18n.t('group:message.generic.invalid_data', {
-              postProcess: 'capitalizeFirstChar',
-            })
-          );
-        }
-
         if (!name) {
-          const getName = await nameToPublishUnder(appInfo?.tabId);
+          const getName = await getNameInfo();
           if (!getName)
             throw new Error(
               i18n.t('question:message.error.registered_name', {
@@ -8619,7 +8098,7 @@ export const multiPaymentWithPrivateData = async (
           publicKeys: [receiverPublicKey, ...additionalPublicKeys],
         });
 
-        feeAtomic = feeAtomic + arbitraryFeeAtomic;
+        fee = fee + +arbitraryFee;
       }
     }
   }
@@ -8642,17 +8121,8 @@ export const multiPaymentWithPrivateData = async (
         }
       }
 
-      // Published under the account's name: never as a group key file.
-      if (isGroupKeyFileIdentifier(arbitraryTx.identifier)) {
-        throw new Error(
-          i18n.t('group:message.generic.invalid_data', {
-            postProcess: 'capitalizeFirstChar',
-          })
-        );
-      }
-
       if (!name) {
-        const getName = await nameToPublishUnder(appInfo?.tabId);
+        const getName = await getNameInfo();
         if (!getName)
           throw new Error(
             i18n.t('question:message.error.registered_name', {
@@ -8685,7 +8155,7 @@ export const multiPaymentWithPrivateData = async (
         publicKeys: additionalPublicKeys,
       });
 
-      feeAtomic = feeAtomic + arbitraryFeeAtomic;
+      fee = fee + +arbitraryFee;
     }
   }
 
@@ -8697,21 +8167,15 @@ export const multiPaymentWithPrivateData = async (
     );
   const balance = await getBalanceInfo();
 
-  if (
-    qortBalanceToAtomic(balance) <
-    qortNeededForTransfer(assetId, totalAtomic, feeAtomic)
-  )
+  if (+balance < fee)
     throw new Error(
       i18n.t('question:message.error.insufficient_balance_qort', {
         postProcess: 'capitalizeFirstChar',
       })
     );
-  const totalAmountText = formatAtomicAmount(totalAtomic);
   const assetBalance = await getAssetBalanceInfo(assetId);
   const assetInfo = await getAssetInfo(assetId);
-  // Core answers the balance as decimal text. Both sides are compared in atomic
-  // units, and a balance that cannot be read is treated as insufficient.
-  if (balanceToAtomic(assetBalance) < totalAtomic)
+  if (assetBalance < totalAmount)
     throw new Error(
       i18n.t('question:message.error.insufficient_balance', {
         postProcess: 'capitalizeFirstChar',
@@ -8732,9 +8196,8 @@ export const multiPaymentWithPrivateData = async (
         payments: pendingTransactions
           .filter((item) => item.type === 'PAYMENT')
           .map((payment) => ({
-            // Shown only: "name (address)" or the address.
-            recipientAddress: payment.recipientLabel,
-            amount: payment.amountText,
+            recipientAddress: payment.recipientAddress,
+            amount: payment.amount,
           })),
         resources: [...pendingTransactions, ...pendingAdditionalArbitraryTxs]
           .filter((item) => item.type === 'ARBITRARY')
@@ -8744,15 +8207,10 @@ export const multiPaymentWithPrivateData = async (
             identifier: arbitraryTx.identifier,
           })),
       },
-      highlightedText: i18n.t('question:total_amount', {
-        amount: totalAmountText,
-        postProcess: 'capitalizeFirstChar',
-      }),
-      fee: formatAtomicAmount(feeAtomic),
-      confirmCheckbox: true,
+      highlightedText: `Total Amount: ${totalAmount}`,
+      fee: fee,
     },
-    isFromExtension,
-    appInfo
+    isFromExtension
   );
 
   const { accepted, checkbox1 = false } = resPermission;
@@ -8768,90 +8226,32 @@ export const multiPaymentWithPrivateData = async (
   const paymentsDone = {};
 
   const transactionsDone = [];
-  const paymentCount = pendingTransactions.filter(
-    (item) => item.type === 'PAYMENT'
-  ).length;
-  let paymentsSent = 0;
 
-  try {
-    for (const transaction of pendingTransactions) {
-      const type = transaction.type;
+  for (const transaction of pendingTransactions) {
+    const type = transaction.type;
 
-      if (type === 'PAYMENT') {
-        // Each approved transfer is signed and sent once. A failure stops here;
-        // it is never retried with a new signature.
-        const makePayment = await transferAsset({
-          amount: transaction.amount,
-          assetId,
-          recipient: transaction.recipientAddress,
-          approvedFee: paymentFee,
-        });
-        paymentsSent += 1;
-        if (makePayment) {
-          transactionsDone.push(makePayment?.signature);
-          if (transaction.paymentRefId) {
-            paymentsDone[transaction.paymentRefId] = makePayment;
-          }
-        }
-      } else if (
-        type === 'ARBITRARY' &&
-        paymentsDone[transaction.paymentRefId]
-      ) {
-        const objectToEncrypt = {
-          data: transaction.base64,
-          payment: paymentsDone[transaction.paymentRefId],
-        };
-
-        const toBase64 = await retryTransaction(
-          objectToBase64,
-          [objectToEncrypt],
-          true
-        );
-
-        if (!toBase64) continue; // Skip if encryption fails
-
-        const encryptDataResponse = await retryTransaction(
-          encryptDataGroup,
-          [
-            {
-              data64: toBase64,
-              publicKeys: transaction.publicKeys,
-              privateKey,
-              userPublicKey,
-            },
-          ],
-          true
-        );
-
-        if (!encryptDataResponse) continue; // Skip if encryption fails
-
-        const resPublish = await retryTransaction(
-          publishData,
-          [
-            {
-              registeredName: encodeURIComponent(name),
-              file: encryptDataResponse,
-              service: transaction.service,
-              identifier: encodeURIComponent(transaction.identifier),
-              uploadType: 'file',
-              description: transaction?.description,
-              isBase64: true,
-              apiVersion: 2,
-              withFee: true,
-            },
-          ],
-          true
-        );
-
-        if (resPublish?.signature) {
-          transactionsDone.push(resPublish?.signature);
+    if (type === 'PAYMENT') {
+      const makePayment = await retryTransaction(
+        transferAsset,
+        [
+          {
+            amount: transaction.amount,
+            assetId,
+            recipient: transaction.recipientAddress,
+          },
+        ],
+        true
+      );
+      if (makePayment) {
+        transactionsDone.push(makePayment?.signature);
+        if (transaction.paymentRefId) {
+          paymentsDone[transaction.paymentRefId] = makePayment;
         }
       }
-    }
-
-    for (const transaction of pendingAdditionalArbitraryTxs) {
+    } else if (type === 'ARBITRARY' && paymentsDone[transaction.paymentRefId]) {
       const objectToEncrypt = {
         data: transaction.base64,
+        payment: paymentsDone[transaction.paymentRefId],
       };
 
       const toBase64 = await retryTransaction(
@@ -8882,11 +8282,12 @@ export const multiPaymentWithPrivateData = async (
         [
           {
             registeredName: encodeURIComponent(name),
-            data: encryptDataResponse,
+            file: encryptDataResponse,
             service: transaction.service,
             identifier: encodeURIComponent(transaction.identifier),
-            uploadType: 'base64',
+            uploadType: 'file',
             description: transaction?.description,
+            isBase64: true,
             apiVersion: 2,
             withFee: true,
           },
@@ -8898,25 +8299,62 @@ export const multiPaymentWithPrivateData = async (
         transactionsDone.push(resPublish?.signature);
       }
     }
-  } catch (error) {
-    // Once a payment went through, a failure in a later transfer or in the
-    // private data says how many payments went through, so they are checked
-    // before the request is tried again.
-    if (paymentsSent === 0) throw error;
-    throw new Error(
-      i18n.t('question:message.error.payments_partially_sent', {
-        sent: paymentsSent,
-        total: paymentCount,
-        error: error?.message || '',
-        postProcess: 'capitalizeFirstChar',
-      })
+  }
+
+  for (const transaction of pendingAdditionalArbitraryTxs) {
+    const objectToEncrypt = {
+      data: transaction.base64,
+    };
+
+    const toBase64 = await retryTransaction(
+      objectToBase64,
+      [objectToEncrypt],
+      true
     );
+
+    if (!toBase64) continue; // Skip if encryption fails
+
+    const encryptDataResponse = await retryTransaction(
+      encryptDataGroup,
+      [
+        {
+          data64: toBase64,
+          publicKeys: transaction.publicKeys,
+          privateKey,
+          userPublicKey,
+        },
+      ],
+      true
+    );
+
+    if (!encryptDataResponse) continue; // Skip if encryption fails
+
+    const resPublish = await retryTransaction(
+      publishData,
+      [
+        {
+          registeredName: encodeURIComponent(name),
+          data: encryptDataResponse,
+          service: transaction.service,
+          identifier: encodeURIComponent(transaction.identifier),
+          uploadType: 'base64',
+          description: transaction?.description,
+          apiVersion: 2,
+          withFee: true,
+        },
+      ],
+      true
+    );
+
+    if (resPublish?.signature) {
+      transactionsDone.push(resPublish?.signature);
+    }
   }
 
   return transactionsDone;
 };
 
-export const transferAssetRequest = async (data, isFromExtension, appInfo?) => {
+export const transferAssetRequest = async (data, isFromExtension) => {
   const requiredFields = ['amount', 'assetId', 'recipient'];
   requiredFields.forEach((field) => {
     if (data[field] === undefined || data[field] === null) {
@@ -8928,38 +8366,34 @@ export const transferAssetRequest = async (data, isFromExtension, appInfo?) => {
       );
     }
   });
-  // Plain decimals only; the dialog shows the normalised amount that is signed.
-  const parsedAmount = parseDecimalAmount(data.amount);
-  const amount = parsedAmount.value;
-  const assetId = parseAssetId(data.assetId);
+  const amount = data.amount;
+  const assetId = data.assetId;
   const recipient = data.recipient;
 
   const { fee } = await getFee('TRANSFER_ASSET');
-  // The fee the dialog shows: no fee above the ceiling is shown, and the
-  // transfer refuses a node fee higher than this one.
-  checkValueTransferFee(fee);
-  const feeAtomic = feeToAtomic(fee);
   const balance = await getBalanceInfo();
 
-  if (
-    qortBalanceToAtomic(balance) <
-    qortNeededForTransfer(assetId, parsedAmount.atomic, feeAtomic)
-  )
+  if (+balance < +fee)
     throw new Error(
       i18n.t('question:message.error.insufficient_balance_qort', {
         postProcess: 'capitalizeFirstChar',
       })
     );
   const assetBalance = await getAssetBalanceInfo(assetId);
-  if (balanceToAtomic(assetBalance) < parsedAmount.atomic)
+  if (assetBalance < amount)
     throw new Error(
       i18n.t('question:message.error.insufficient_balance', {
         postProcess: 'capitalizeFirstChar',
       })
     );
-  // Resolved before the dialog, shown as the name and the full address, and
-  // paid to that address without a second lookup.
-  const resolvedRecipient = await resolveRecipient(recipient);
+  const confirmReceiver = await getNameOrAddress(recipient);
+  if (confirmReceiver.error) {
+    throw new Error(
+      i18n.t('question:message.error.invalid_receiver', {
+        postProcess: 'capitalizeFirstChar',
+      })
+    );
+  }
   const assetInfo = await getAssetInfo(assetId);
   const resPermission = await getUserPermission(
     {
@@ -8970,19 +8404,13 @@ export const transferAssetRequest = async (data, isFromExtension, appInfo?) => {
         asset: assetInfo?.name,
         postProcess: 'capitalizeFirstChar',
       }),
-      text3: i18n.t('question:to_recipient', {
-        recipient: recipientDisplayLabel(resolvedRecipient),
-        postProcess: 'capitalizeFirstChar',
-      }),
       highlightedText: i18n.t('question:amount_qty', {
-        quantity: parsedAmount.text,
+        quantity: amount,
         postProcess: 'capitalizeFirstChar',
       }),
       fee: fee,
-      confirmCheckbox: true,
     },
-    isFromExtension,
-    appInfo
+    isFromExtension
   );
 
   const { accepted } = resPermission;
@@ -8995,9 +8423,8 @@ export const transferAssetRequest = async (data, isFromExtension, appInfo?) => {
   }
   const res = await transferAsset({
     amount,
-    recipient: resolvedRecipient.address,
+    recipient: confirmReceiver,
     assetId,
-    approvedFee: fee,
   });
   return res;
 };
@@ -9022,21 +8449,8 @@ export const reEncryptQortalKeys = async (data, isFromExtension, appInfo) => {
     }
   });
 
-  // One group ID however the request writes it ("5", 5, "05"): the cooldown
-  // and every request below use the number.
-  const groupId =
-    typeof data.groupId === 'number' ||
-    (typeof data.groupId === 'string' && /^\d{1,15}$/.test(data.groupId))
-      ? Number(data.groupId)
-      : NaN;
-  if (!Number.isSafeInteger(groupId) || groupId <= 0)
-    throw new Error(
-      i18n.t('question:message.error.fetch_group', {
-        postProcess: 'capitalizeFirstChar',
-      })
-    );
-
   // Check if re-encryption was done recently for this groupId
+  const groupId = data.groupId;
   const lastTime = lastReEncryptionTime.get(groupId);
   const currentTime = Date.now();
 
@@ -9045,33 +8459,11 @@ export const reEncryptQortalKeys = async (data, isFromExtension, appInfo) => {
       (RE_ENCRYPTION_COOLDOWN_MS - (currentTime - lastTime)) / 1000
     );
     throw new Error(
-      i18n.t('question:message.error.reencrypt_cooldown', {
-        seconds: remainingTime,
-        postProcess: 'capitalizeFirstChar',
-      })
+      `Re-encryption cooldown in effect. Please wait ${remainingTime} seconds before re-encrypting keys for this group again.`
     );
   }
-  // Taken now, before anything is awaited, so a second request made at the
-  // same time waits out the cooldown too; given back when nothing was
-  // published.
-  lastReEncryptionTime.set(groupId, currentTime);
-  try {
-    return await reEncryptGroupKeys(groupId, isFromExtension, appInfo);
-  } catch (error) {
-    if (lastReEncryptionTime.get(groupId) === currentTime) {
-      if (lastTime === undefined) lastReEncryptionTime.delete(groupId);
-      else lastReEncryptionTime.set(groupId, lastTime);
-    }
-    throw error;
-  }
-};
 
-const reEncryptGroupKeys = async (
-  groupId: number,
-  isFromExtension,
-  appInfo
-): Promise<true> => {
-  const urlGroupInfo = await createEndpoint(`/groups/${groupId}`);
+  const urlGroupInfo = await createEndpoint(`/groups/${data?.groupId}`);
   const response = await fetch(urlGroupInfo);
   if (!response.ok)
     throw new Error(
@@ -9081,9 +8473,11 @@ const reEncryptGroupKeys = async (
     );
 
   const groupInfo = await response.json();
-  // Any admin of the group may add a key, as Core lists them now; the publish
-  // checks again, and publishes only for the account asked here.
-  const { address: account } = await assertSignedInGroupAdmin(groupId);
+  const wallet = await getSaveWallet();
+  const address = wallet.address0;
+  if (groupInfo?.owner !== address) {
+    throw new Error('Only the group owner can perform this request');
+  }
   let skip = false;
   let acceptedVar = false;
   if (
@@ -9102,67 +8496,74 @@ const reEncryptGroupKeys = async (
         text1: i18n.t('question:permission.reencrypt_keys', {
           postProcess: 'capitalizeFirstChar',
         }),
-        highlightedText: i18n.t('group:group.group_name', {
-          name: groupName,
-          postProcess: 'capitalizeFirstChar',
-        }),
+        highlightedText: `Group: ${groupName}`,
       },
-      isFromExtension,
-      appInfo
+      isFromExtension
     );
     const { accepted } = resPermission;
 
     acceptedVar = accepted;
   }
   if (acceptedVar || skip) {
-    // Every key update adds a key on the merged key list (a Q-App's `addKey`
-    // no longer matters), and sends the key notice and the legacy notices.
-    const result = await publishGroupKeyUpdate(
-      { groupId, scope: 'g', account },
-      {
-        publish: async (request) => {
-          const published = await encryptAndPublishSymmetricKeyGroupChat({
-            groupId: request.groupId,
-            previousData: request.previousData,
-            account: request.account,
-          });
-          sendLegacyGroupKeyNotices(
-            request.groupId,
-            published,
-            request.legacyNoticeKeys
-          );
-          return {
-            ...(published.data && typeof published.data === 'object'
-              ? published.data
-              : {}),
-            groupKey: {
-              keyNumber: published.keyNumber,
-              fingerprint: published.fingerprint,
-              memberCount: published.memberCount,
-              first: published.first,
-            },
-          };
-        },
-      }
+    const groupId = data.groupId;
+    const addKey = data?.addKey || false;
+
+    const { names } = await getGroupAdmins(groupId);
+
+    const publish = await getPublishesFromAdmins(names, groupId);
+    if (publish === false) {
+      // create new key
+
+      await encryptAndPublishSymmetricKeyGroupChat({
+        groupId,
+        previousData: null,
+        addKey: true,
+      });
+
+      sendChatGroup({
+        groupId,
+        typeMessage: undefined,
+        chatReference: undefined,
+        messageText: PUBLIC_NOTIFICATION_CODE_FIRST_SECRET_KEY,
+      });
+
+      // Update last re-encryption timestamp
+      lastReEncryptionTime.set(groupId, Date.now());
+      return true;
+    }
+
+    const url = await createEndpoint(
+      `/arbitrary/DOCUMENT_PRIVATE/${publish.name}/${
+        publish.identifier
+      }?encoding=base64&rebuild=true`
     );
-    if (result.ok === false) {
-      const failure = result as { code: string; message?: string };
-      if (failure.code === 'publish_failed' && failure.message)
-        throw new Error(failure.message);
-      // Core lists admins (this account is one) but none has a registered
-      // name: said as Q-Apps were told before.
-      if (failure.code === 'no_admin_names')
-        throw new Error(
-          i18n.t('group:message.error.no_admin_names', {
-            postProcess: 'capitalizeFirstChar',
-          })
-        );
+
+    const res = await fetch(url);
+    const resData = await res.text();
+
+    const decryptedKey: any = await decryptResource(resData, true);
+
+    const dataint8Array = base64ToUint8Array(decryptedKey.data);
+    const decryptedKeyToObject = uint8ArrayToObject(dataint8Array);
+    if (!validateSecretKey(decryptedKeyToObject))
       throw new Error(
-        i18n.t(groupKeyPublishFailureKey(failure.code), {
+        i18n.t('auth:message.error.invalid_secret_key', {
           postProcess: 'capitalizeFirstChar',
         })
       );
-    }
+    const { data: responseData, numberOfMembers } =
+      await encryptAndPublishSymmetricKeyGroupChat({
+        groupId,
+        previousData: decryptedKeyToObject,
+        addKey: addKey,
+      });
+
+    sendChatNotification(
+      responseData,
+      groupId,
+      decryptedKeyToObject,
+      numberOfMembers
+    );
 
     // Update last re-encryption timestamp
     lastReEncryptionTime.set(groupId, Date.now());

@@ -295,7 +295,6 @@ export const WalletsAppWrapper = () => {
                 hide={false}
                 isDevMode={false}
                 isSelected
-                outsideStrip
                 ref={iframeRef}
               />
             </Box>

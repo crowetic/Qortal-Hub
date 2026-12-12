@@ -28,8 +28,6 @@ import { txListAtom } from '../../atoms/global';
 import { useAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import { hasInvisibleCharacters } from '../../utils/hasInvisibleCharacters';
-import { executeEvent } from '../../utils/events';
-import { GROUP_ROLES_CHANGED_EVENT } from './useOpenGroupRoles';
 
 export const getMemberInvites = async (groupNumber) => {
   const response = await fetch(
@@ -157,7 +155,6 @@ export const ListOfJoinRequests = ({
               setInvites((current) =>
                 current.filter((request) => request?.joiner !== address)
               );
-              executeEvent(GROUP_ROLES_CHANGED_EVENT, { groupId });
               res(response);
               setTxList((prev) => [
                 {

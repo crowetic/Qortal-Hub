@@ -1,5 +1,3 @@
-import { errorCode } from '../../qdn/encryption/groupKeyFileErrors';
-
 /**
  * Asks the main process to decrypt group-encrypted data.
  */
@@ -13,20 +11,13 @@ export const decryptResource = async (
         .sendMessage('decryptGroupEncryption', {
           data,
         })
-        .then((response: { error?: string; code?: string }) => {
+        .then((response: { error?: string }) => {
           if (!response?.error) {
             res(response);
             return;
           }
-          // A typed failure (the account not in the key file) keeps its code,
-          // so callers never have to compare the text.
-          const code = errorCode(response);
-          if (fromQortalRequest || code) {
-            rej({
-              error: response.error,
-              message: response?.error,
-              ...(code ? { code } : {}),
-            });
+          if (fromQortalRequest) {
+            rej({ error: response.error, message: response?.error });
           } else {
             rej(response.error);
           }

@@ -1,5 +1,3 @@
-import { reticulumGroupPayloadText } from './reticulumOpenedPayload';
-
 type ReticulumReactionEvent = {
   authorAddress?: unknown;
   authorPrimaryName?: unknown;
@@ -9,8 +7,6 @@ type ReticulumReactionEvent = {
   encryptedPayload?: unknown;
   eventId?: unknown;
   eventType?: unknown;
-  openedPayload?: unknown;
-  payloadState?: unknown;
   senderName?: unknown;
   targetEventId?: unknown;
   timestamp?: unknown;
@@ -72,10 +68,7 @@ export const projectReticulumReactionReferences = (
       string,
       Map<
         string,
-        {
-          event: ReticulumReactionEvent;
-          reaction: Record<string, unknown> | null;
-        }
+        { event: ReticulumReactionEvent; reaction: Record<string, unknown> | null }
       >
     >
   >();
@@ -93,12 +86,9 @@ export const projectReticulumReactionReferences = (
       typeof event.authorAddress === 'string' ? event.authorAddress : '';
     if (!targetEventId || !sender) continue;
 
-    // An end-to-end envelope counts once main has opened it.
-    const payloadText = reticulumGroupPayloadText(event);
-    if (payloadText === null) continue;
     let payload: Record<string, unknown>;
     try {
-      payload = JSON.parse(payloadText);
+      payload = JSON.parse(String(event.encryptedPayload || ''));
     } catch {
       continue;
     }

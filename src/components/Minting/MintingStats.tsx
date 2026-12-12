@@ -382,14 +382,13 @@ export const mintingStatus = (nodeStatus): string => {
     nodeStatus.isMintingPossible === false &&
     nodeStatus.isSynchronizing === true
   ) {
-    // The `?:` must be grouped: `a + b ? c : d` parses as `(a + b) ? c : d`,
-    // which threw the translated label away and returned only the percent.
-    const syncLabel = i18n.t('core:minting.status.synchronizing', {
+    return i18n.t('core:minting.status.synchronizing', {
       postProcess: 'capitalizeFirstChar',
-    });
-    return nodeStatus.syncPercent !== undefined
-      ? `${syncLabel} ${nodeStatus.syncPercent}%`
-      : syncLabel;
+    }) +
+      nodeStatus.syncPercent !==
+      undefined
+      ? nodeStatus.syncPercent + '%'
+      : '';
   } else if (
     nodeStatus.isMintingPossible === false &&
     nodeStatus.isSynchronizing === false

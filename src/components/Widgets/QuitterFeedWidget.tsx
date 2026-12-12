@@ -18,25 +18,14 @@ import {
   useState,
 } from 'react';
 import { useTranslation } from 'react-i18next';
-import {
-  quitterDashboardFeedCacheAtom,
-  userInfoAtom,
-} from '../../atoms/global';
-import { useAccountShownName } from '../../hooks/useAccountNames';
+import { quitterDashboardFeedCacheAtom, userInfoAtom } from '../../atoms/global';
+import { executeEvent } from '../../utils/events';
 import type { WidgetDisplayMode } from './DashboardWidgetFrame';
 import {
   QAppWidgetContainer,
   QAppWidgetStatePanel,
 } from './QAppWidgetContainer';
 import { QuitterFeedCard } from './quitter/QuitterFeedCard';
-import { TorqComposer } from './quitter/TorqComposer';
-import {
-  TORQ_APP_NAME,
-  fetchTorqHiddenUsers,
-  hiddenUserKey,
-  openTorqPost,
-  torqFeedItems,
-} from './quitter/torqFeed';
 import {
   fetchQuitterFeedPage,
   fetchQuitterFollowedNames,
@@ -98,8 +87,6 @@ const writeQuitterFeedMode = (storageKey: string, mode: QuitterFeedMode) => {
     // ignore quota / private mode
   }
 };
-
-const NO_FEED_ITEMS: QuitterFeedItem[] = [];
 
 const FOLLOWING_LOAD_TIMEOUT_MS = 40_000;
 const FEED_POLL_INTERVAL_MS = 90_000;
@@ -178,18 +165,6 @@ const prependUniqueFeedItems = (
   return mergedItems;
 };
 
-/**
- * Following shows Your own posts too, so a post from the composer appears
- * there. Your name goes first, where a long follow list can't push it out of
- * the search.
- */
-const followingFeedAuthors = (followedNames: string[], userName: string) => [
-  userName,
-  ...followedNames.filter(
-    (name) => name.trim().toLowerCase() !== userName.toLowerCase()
-  ),
-];
-
 export const QuitterFeedWidget = ({
   batchSize = 4,
   displayMode = 'compact',
@@ -203,12 +178,10 @@ export const QuitterFeedWidget = ({
   const userInfo = useAtomValue(userInfoAtom);
   const [feedCache, setFeedCache] = useAtom(quitterDashboardFeedCacheAtom);
   const isCompact = displayMode === 'compact';
-  // Torq follows and hides for the name chosen in the account panel.
-  const shownName = useAccountShownName();
-  const currentUserName = shownName || null;
-  // The composer is the account's: a draft stays when it switches names.
-  const composerAccount =
-    currentUserName != null ? (userInfo?.address ?? null) : null;
+  const currentUserName =
+    typeof userInfo?.name === 'string' && userInfo.name.trim().length > 0
+      ? userInfo.name.trim()
+      : null;
   const feedModeStorageKey = useMemo(() => {
     const addr =
       typeof userInfo?.address === 'string' &&
@@ -218,74 +191,25 @@ export const QuitterFeedWidget = ({
     return `${QUITTER_FEED_MODE_STORAGE_PREFIX}${addr}`;
   }, [userInfo?.address]);
   const [feedMode, setFeedMode] = useState<QuitterFeedMode>('following');
-  // Torq's feed leaves out the users this account hides in Torq.
-  const [torqHiddenKeys, setTorqHiddenKeys] = useState<Set<string>>(
-    () => new Set()
-  );
   const [isInitialLoading, setIsInitialLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [revealedItemIds, setRevealedItemIds] = useState<string[]>([]);
   const [reloadToken, setReloadToken] = useState(0);
-  // The composer is open for this name only: another account starts closed.
-  const [composerOpenFor, setComposerOpenFor] = useState<string | null>(null);
-  const [publishedPostToken, setPublishedPostToken] = useState(0);
   const itemsRef = useRef<QuitterFeedItem[]>([]);
   const pendingItemsRef = useRef<QuitterFeedItem[]>([]);
   const feedKeyRef = useRef('');
   const feedCacheRef = useRef<QuitterDashboardFeedCache | null>(null);
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   const previousRefreshTokenRef = useRef(refreshToken);
-  const hiddenUsersRefreshTokenRef = useRef(refreshToken);
   const activeFeedRequestIdRef = useRef(0);
   const activeUpdateRequestIdRef = useRef(0);
   const isUpdateCheckInFlightRef = useRef(false);
   const feedKey = `${feedMode}:${currentUserName ?? ''}`;
-  const isComposing =
-    composerAccount != null && composerOpenFor === composerAccount;
 
   const cacheMatches = feedCache?.feedKey === feedKey;
-  const feedItems = cacheMatches ? feedCache.items : NO_FEED_ITEMS;
-  const feedPendingItems = cacheMatches
-    ? feedCache.pendingItems
-    : NO_FEED_ITEMS;
-  // Torq publishes posts as Quitter does, so the feed loads them the same
-  // way, then shows them as Torq does (torqFeed.ts).
-  const items = useMemo(
-    () => torqFeedItems(feedItems, torqHiddenKeys),
-    [feedItems, torqHiddenKeys]
-  );
-  const pendingItems = useMemo(
-    () => torqFeedItems(feedPendingItems, torqHiddenKeys),
-    [feedPendingItems, torqHiddenKeys]
-  );
-
-  // Torq's hidden users for this account. A manual refresh also picks up the
-  // users hidden in Torq since.
-  useEffect(() => {
-    if (!currentUserName) {
-      setTorqHiddenKeys((prev) => (prev.size === 0 ? prev : new Set()));
-      return undefined;
-    }
-    const force = hiddenUsersRefreshTokenRef.current !== refreshToken;
-    hiddenUsersRefreshTokenRef.current = refreshToken;
-    const controller = new AbortController();
-    void fetchTorqHiddenUsers(currentUserName, {
-      force,
-      signal: controller.signal,
-    }).then((names) => {
-      if (controller.signal.aborted) return;
-      const keys = new Set(names.map(hiddenUserKey));
-      setTorqHiddenKeys((prev) =>
-        prev.size === keys.size && [...keys].every((key) => prev.has(key))
-          ? prev
-          : keys
-      );
-    });
-    return () => controller.abort();
-  }, [currentUserName, refreshToken]);
-  const followingEmptyReason = cacheMatches
-    ? feedCache.followingEmptyReason
-    : null;
+  const items = cacheMatches ? feedCache.items : [];
+  const pendingItems = cacheMatches ? feedCache.pendingItems : [];
+  const followingEmptyReason = cacheMatches ? feedCache.followingEmptyReason : null;
   const initialFeedState: QuitterDashboardInitialFeedState = cacheMatches
     ? feedCache.initialFeedState
     : 'loading';
@@ -338,37 +262,31 @@ export const QuitterFeedWidget = ({
     setFeedMode(readQuitterFeedMode(feedModeStorageKey));
   }, [feedModeStorageKey]);
 
-  const commitVisibleItems = useCallback(
-    (nextItems: QuitterFeedItem[]) => {
-      itemsRef.current = nextItems;
-      setFeedCache((prev) => {
-        const key = feedKeyRef.current;
-        const next: QuitterDashboardFeedCache =
-          prev?.feedKey === key
-            ? { ...prev, items: nextItems }
-            : { ...emptyCacheForKey(key), items: nextItems };
-        feedCacheRef.current = next;
-        return next;
-      });
-    },
-    [setFeedCache]
-  );
+  const commitVisibleItems = useCallback((nextItems: QuitterFeedItem[]) => {
+    itemsRef.current = nextItems;
+    setFeedCache((prev) => {
+      const key = feedKeyRef.current;
+      const next: QuitterDashboardFeedCache =
+        prev?.feedKey === key
+          ? { ...prev, items: nextItems }
+          : { ...emptyCacheForKey(key), items: nextItems };
+      feedCacheRef.current = next;
+      return next;
+    });
+  }, [setFeedCache]);
 
-  const commitPendingItems = useCallback(
-    (nextItems: QuitterFeedItem[]) => {
-      pendingItemsRef.current = nextItems;
-      setFeedCache((prev) => {
-        const key = feedKeyRef.current;
-        const next: QuitterDashboardFeedCache =
-          prev?.feedKey === key
-            ? { ...prev, pendingItems: nextItems }
-            : { ...emptyCacheForKey(key), pendingItems: nextItems };
-        feedCacheRef.current = next;
-        return next;
-      });
-    },
-    [setFeedCache]
-  );
+  const commitPendingItems = useCallback((nextItems: QuitterFeedItem[]) => {
+    pendingItemsRef.current = nextItems;
+    setFeedCache((prev) => {
+      const key = feedKeyRef.current;
+      const next: QuitterDashboardFeedCache =
+        prev?.feedKey === key
+          ? { ...prev, pendingItems: nextItems }
+          : { ...emptyCacheForKey(key), pendingItems: nextItems };
+      feedCacheRef.current = next;
+      return next;
+    });
+  }, [setFeedCache]);
 
   useEffect(() => {
     onRefreshStateChange?.(isRefreshing);
@@ -425,10 +343,7 @@ export const QuitterFeedWidget = ({
             }
 
             return fetchQuitterFeedPage({
-              allowedAuthors: followingFeedAuthors(
-                followedNames,
-                currentUserName
-              ),
+              allowedAuthors: followedNames,
               itemLimit: requestedItemLimit,
               offset: 0,
               searchLimit,
@@ -513,10 +428,7 @@ export const QuitterFeedWidget = ({
                 }
 
                 const page = await fetchQuitterFeedPage({
-                  allowedAuthors: followingFeedAuthors(
-                    followedNames,
-                    currentUserName
-                  ),
+                  allowedAuthors: followedNames,
                   itemLimit: initialBatchSize,
                   offset: 0,
                   searchLimit,
@@ -582,8 +494,8 @@ export const QuitterFeedWidget = ({
           error instanceof FeedLoadTimeoutError
             ? error.message
             : resolvedFeedMode === 'following'
-              ? t('quitter_feed.error_following', { app: TORQ_APP_NAME })
-              : t('quitter_feed.error_generic', { app: TORQ_APP_NAME });
+              ? t('quitter_feed.error_following')
+              : t('quitter_feed.error_generic');
         const nextCache: QuitterDashboardFeedCache = {
           ...emptyCacheForKey(requestFeedKey),
           error: message,
@@ -607,11 +519,9 @@ export const QuitterFeedWidget = ({
       options: {
         feedMode?: QuitterFeedMode;
         showRefreshIndicator?: boolean;
-        /** Show new posts at the top right away, not behind "N new posts". */
-        showNow?: boolean;
       } = {}
     ) => {
-      if (isInitialLoading) {
+      if (isInitialLoading || itemsRef.current.length === 0) {
         return;
       }
 
@@ -667,27 +577,6 @@ export const QuitterFeedWidget = ({
         const nextPendingItems = nextPage.items
           .slice(0, cutoffIndex)
           .filter((item) => !knownIds.has(item.id));
-
-        // A feed that shows nothing has no "N new posts" above its posts:
-        // what comes in shows at once.
-        if (options.showNow || items.length === 0) {
-          const freshItems = prependUniqueFeedItems(
-            nextPendingItems,
-            pendingItemsRef.current
-          );
-          if (freshItems.length === 0) {
-            return;
-          }
-          commitPendingItems([]);
-          commitVisibleItems(
-            prependUniqueFeedItems(freshItems, itemsRef.current)
-          );
-          setRevealedItemIds(freshItems.map((item) => item.id));
-          if (scrollerRef.current) {
-            scrollerRef.current.scrollTop = 0;
-          }
-          return;
-        }
 
         if (nextPendingItems.length === 0) {
           return;
@@ -768,7 +657,7 @@ export const QuitterFeedWidget = ({
     }
 
     if (itemsRef.current.length === 0) {
-      handleRetryInitialFeed();
+      setReloadToken((value) => value + 1);
       return undefined;
     }
 
@@ -784,9 +673,8 @@ export const QuitterFeedWidget = ({
     };
   }, [feedMode, initialFeedState, isInitialLoading, refreshToken]);
 
-  // Every 90 s, also while the feed is empty: a first post shows up too.
   useEffect(() => {
-    if (initialFeedState !== 'success') {
+    if (initialFeedState !== 'success' || items.length === 0) {
       return undefined;
     }
 
@@ -837,10 +725,18 @@ export const QuitterFeedWidget = ({
 
       activeController?.abort();
     };
-  }, [feedMode, feedKey, initialFeedState]);
+  }, [feedMode, feedKey, initialFeedState, items.length]);
 
   const handleOpenPost = useCallback((item: QuitterFeedItem) => {
-    openTorqPost(item.author, item.identifier);
+    executeEvent('addTab', {
+      data: {
+        identifier: '',
+        name: 'Quitter',
+        path: `post/${encodeURIComponent(item.author)}/${encodeURIComponent(item.identifier)}`,
+        service: 'APP',
+      },
+    });
+    executeEvent('open-apps-mode', {});
   }, []);
 
   const handleApplyPendingPosts = useCallback(() => {
@@ -899,48 +795,6 @@ export const QuitterFeedWidget = ({
     setReloadToken((value) => value + 1);
   }, [setFeedCache]);
 
-  const handleComposerOpenChange = useCallback(
-    (open: boolean) => {
-      setComposerOpenFor(open ? composerAccount : null);
-    },
-    [composerAccount]
-  );
-
-  const handlePostPublished = useCallback(() => {
-    setPublishedPostToken((value) => value + 1);
-  }, []);
-
-  // After a post from the composer, load what is new and show it at the top.
-  const reloadAfterPublish = useEffectEvent((signal: AbortSignal) => {
-    if (isInitialLoading || initialFeedState === 'loading') {
-      return;
-    }
-
-    if (itemsRef.current.length === 0) {
-      handleRetryInitialFeed();
-      return;
-    }
-
-    void checkForNewPosts(signal, {
-      feedMode,
-      showNow: true,
-      showRefreshIndicator: true,
-    });
-  });
-
-  useEffect(() => {
-    if (publishedPostToken === 0) {
-      return undefined;
-    }
-
-    const controller = new AbortController();
-    reloadAfterPublish(controller.signal);
-
-    return () => {
-      controller.abort();
-    };
-  }, [publishedPostToken]);
-
   const handleSelectFollowingFeed = useCallback(() => {
     if (feedMode === 'following') {
       return;
@@ -992,11 +846,9 @@ export const QuitterFeedWidget = ({
       return t('quitter_feed.empty_message_no_name');
     }
     if (followingEmptyReason === 'no-following') {
-      return t('quitter_feed.empty_message_no_following', {
-        app: TORQ_APP_NAME,
-      });
+      return t('quitter_feed.empty_message_no_following');
     }
-    return t('quitter_feed.empty_message_no_posts', { app: TORQ_APP_NAME });
+    return t('quitter_feed.empty_message_no_posts');
   }, [followingEmptyReason, isFollowingFeed, t]);
   const showStatePanel =
     showInitialLoadingState || showInitialErrorState || showEmptyState;
@@ -1012,32 +864,6 @@ export const QuitterFeedWidget = ({
       'background-color 140ms ease, border-color 140ms ease, color 140ms ease',
     whiteSpace: 'nowrap',
   } as const;
-  const segmentedGroupSx = {
-    alignItems: 'center',
-    backgroundColor:
-      theme.palette.mode === 'dark'
-        ? alpha(theme.palette.common.white, 0.04)
-        : alpha(theme.palette.text.primary, 0.04),
-    border: `1px solid ${alpha(
-      theme.palette.border.main,
-      theme.palette.mode === 'dark' ? 0.16 : 0.1
-    )}`,
-    borderRadius: '999px',
-    display: 'inline-flex',
-    gap: '4px',
-    p: '2px',
-  } as const;
-  const segmentSx = (active: boolean) => ({
-    ...segmentedToggleSx,
-    backgroundColor: active
-      ? alpha(theme.palette.primary.main, 0.18)
-      : 'transparent',
-    border: `1px solid ${alpha(
-      theme.palette.border.main,
-      active ? (theme.palette.mode === 'dark' ? 0.28 : 0.18) : 0
-    )}`,
-    color: active ? theme.palette.text.primary : theme.palette.text.secondary,
-  });
 
   return (
     <>
@@ -1053,26 +879,8 @@ export const QuitterFeedWidget = ({
         >
           <Box
             sx={{
-              display: 'flex',
-              // Open, the composer comes first and scrolls when space is short.
-              flex: isComposing ? '0 1 auto' : '0 0 auto',
-              flexDirection: 'column',
-              mb: '11px',
-              minHeight: 0,
-            }}
-          >
-            <TorqComposer
-              key={composerAccount ?? ''}
-              open={isComposing}
-              onOpenChange={handleComposerOpenChange}
-              onPublished={handlePostPublished}
-            />
-          </Box>
-
-          <Box
-            sx={{
               alignItems: 'center',
-              display: isComposing ? 'none' : 'flex',
+              display: 'flex',
               flexShrink: 0,
               gap: '8px',
               justifyContent: 'space-between',
@@ -1080,20 +888,70 @@ export const QuitterFeedWidget = ({
               pb: '8px',
             }}
           >
-            <Box sx={segmentedGroupSx}>
+            <Box
+              sx={{
+                alignItems: 'center',
+                backgroundColor:
+                  theme.palette.mode === 'dark'
+                    ? alpha(theme.palette.common.white, 0.04)
+                    : alpha(theme.palette.text.primary, 0.04),
+                border: `1px solid ${alpha(
+                  theme.palette.border.main,
+                  theme.palette.mode === 'dark' ? 0.16 : 0.1
+                )}`,
+                borderRadius: '999px',
+                display: 'inline-flex',
+                gap: '4px',
+                p: '2px',
+              }}
+            >
               <ButtonBase
-                aria-pressed={feedMode === 'general'}
                 disableRipple
                 onClick={handleSelectGeneralFeed}
-                sx={segmentSx(feedMode === 'general')}
+                sx={{
+                  ...segmentedToggleSx,
+                  backgroundColor:
+                    feedMode === 'general'
+                      ? alpha(theme.palette.primary.main, 0.18)
+                      : 'transparent',
+                  border: `1px solid ${alpha(
+                    theme.palette.border.main,
+                    feedMode === 'general'
+                      ? theme.palette.mode === 'dark'
+                        ? 0.28
+                        : 0.18
+                      : 0
+                  )}`,
+                  color:
+                    feedMode === 'general'
+                      ? theme.palette.text.primary
+                      : theme.palette.text.secondary,
+                }}
               >
                 {t('quitter_feed.tab_general')}
               </ButtonBase>
               <ButtonBase
-                aria-pressed={feedMode === 'following'}
                 disableRipple
                 onClick={handleSelectFollowingFeed}
-                sx={segmentSx(feedMode === 'following')}
+                sx={{
+                  ...segmentedToggleSx,
+                  backgroundColor:
+                    feedMode === 'following'
+                      ? alpha(theme.palette.primary.main, 0.18)
+                      : 'transparent',
+                  border: `1px solid ${alpha(
+                    theme.palette.border.main,
+                    feedMode === 'following'
+                      ? theme.palette.mode === 'dark'
+                        ? 0.28
+                        : 0.18
+                      : 0
+                  )}`,
+                  color:
+                    feedMode === 'following'
+                      ? theme.palette.text.primary
+                      : theme.palette.text.secondary,
+                }}
               >
                 {t('quitter_feed.tab_following')}
               </ButtonBase>
@@ -1113,7 +971,7 @@ export const QuitterFeedWidget = ({
             </Typography>
           </Box>
 
-          {!isComposing && !showStatePanel && items.length > 0 ? (
+          {!showStatePanel && items.length > 0 ? (
             <Collapse in={pendingItems.length > 0} mountOnEnter unmountOnExit>
               <Box
                 sx={{
@@ -1216,60 +1074,47 @@ export const QuitterFeedWidget = ({
           ) : null}
 
           {showStatePanel ? (
-            <Box
-              sx={{
-                display: 'flex',
-                flex: '1 1 0',
-                flexDirection: 'column',
-                minHeight: 0,
-                overflow: 'hidden',
-              }}
-            >
-              <QAppWidgetStatePanel
-                description={
-                  showInitialErrorState
-                    ? error
-                    : showEmptyState
-                      ? emptyMessage
-                      : null
-                }
-                loadingLabel={
-                  showInitialLoadingState ? loadingLabel : undefined
-                }
-                onRetry={
-                  showInitialErrorState ? handleRetryInitialFeed : undefined
-                }
-                onSecondaryAction={
-                  (showInitialErrorState || showEmptyState) && isFollowingFeed
-                    ? handleSelectGeneralFeed
-                    : undefined
-                }
-                retryLabel={
-                  isFollowingFeed
-                    ? t('quitter_feed.retry_following')
-                    : t('quitter_feed.retry_general')
-                }
-                secondaryActionLabel={
-                  (showInitialErrorState || showEmptyState) && isFollowingFeed
-                    ? t('quitter_feed.return_to_general')
-                    : undefined
-                }
-                title={
-                  showInitialLoadingState
-                    ? loadingLabel
-                    : showInitialErrorState
-                      ? errorTitle
-                      : emptyTitle
-                }
-              />
-            </Box>
+            <QAppWidgetStatePanel
+              description={
+                showInitialErrorState
+                  ? error
+                  : showEmptyState
+                    ? emptyMessage
+                    : null
+              }
+              loadingLabel={showInitialLoadingState ? loadingLabel : undefined}
+              onRetry={
+                showInitialErrorState ? handleRetryInitialFeed : undefined
+              }
+              onSecondaryAction={
+                (showInitialErrorState || showEmptyState) && isFollowingFeed
+                  ? handleSelectGeneralFeed
+                  : undefined
+              }
+              retryLabel={
+                isFollowingFeed
+                  ? t('quitter_feed.retry_following')
+                  : t('quitter_feed.retry_general')
+              }
+              secondaryActionLabel={
+                (showInitialErrorState || showEmptyState) && isFollowingFeed
+                  ? t('quitter_feed.return_to_general')
+                  : undefined
+              }
+              title={
+                showInitialLoadingState
+                  ? loadingLabel
+                  : showInitialErrorState
+                    ? errorTitle
+                    : emptyTitle
+              }
+            />
           ) : (
             <>
               <Box
                 ref={scrollerRef}
                 sx={{
-                  // Takes the room left: an open composer comes first.
-                  flex: '1 1 0',
+                  flex: '1 1 auto',
                   minHeight: 0,
                   // Avoid browser scroll anchoring fighting virtual row layout / height totals.
                   overflowAnchor: 'none',
@@ -1359,7 +1204,7 @@ export const QuitterFeedWidget = ({
                   </Box>
                 </Box>
               </Box>
-              {items.length > 0 && !isComposing && (
+              {items.length > 0 && (
                 <Box
                   data-quitters-footer="true"
                   sx={{

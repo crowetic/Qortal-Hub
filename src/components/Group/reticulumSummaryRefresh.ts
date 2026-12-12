@@ -1,6 +1,5 @@
-type ReticulumBadgeSummary = {
+type ReticulumMentionSummary = {
   mentionCount?: number;
-  unreadCount?: number;
 };
 
 type SequenceRef = {
@@ -15,14 +14,12 @@ type TimestampRef = {
   current: number | null;
 };
 
-export const getReticulumTotalBadgeCount = (
-  summaries: Record<string, ReticulumBadgeSummary>
+export const getReticulumMentionBadgeCount = (
+  summaries: Record<string, ReticulumMentionSummary>
 ): number =>
   Object.values(summaries || {}).reduce(
     (total, summary) =>
-      total +
-      Math.max(0, Number(summary?.mentionCount) || 0) +
-      Math.max(0, Number(summary?.unreadCount) || 0),
+      total + Math.max(0, Number(summary?.mentionCount) || 0),
     0
   );
 

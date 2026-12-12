@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   TIME_DAYS_1_IN_MILLISECONDS,
   TIME_MONTHS_1_IN_MILLISECONDS,
+  TIME_WEEKS_1_IN_MILLISECONDS,
 } from '../../constants/constants';
 import { ReticulumMessageExpiryButton } from './ReticulumMessageExpiryButton';
 
@@ -139,39 +140,60 @@ describe('ReticulumMessageExpiryButton', () => {
     expect(onChange).toHaveBeenCalledWith(undefined);
   });
 
-  it('offers and selects no expiry in group chat mode', async () => {
+  it('reveals preferred expiry locks with the specified tooltip', async () => {
     const user = userEvent.setup();
-    const onChange = vi.fn();
+    const onPreferredExpiryChange = vi.fn();
     render(
       <ReticulumMessageExpiryButton
-        channelExpiryDurationMs={TIME_DAYS_1_IN_MILLISECONDS}
-        onChange={onChange}
+        onChange={() => undefined}
+        onPreferredExpiryChange={onPreferredExpiryChange}
+        preferredExpiryDurationMs={TIME_WEEKS_1_IN_MILLISECONDS}
       />
     );
 
     await user.click(
       screen.getByRole('button', { name: 'Set message expiry' })
     );
-    await user.click(screen.getByRole('menuitem', { name: /No expiry/ }));
+    expect(
+      screen.getByRole('button', { name: 'Remove 1 week preferred expiry' })
+    ).toBeInTheDocument();
 
-    expect(onChange).toHaveBeenCalledWith(null);
+    const lockOneDay = screen.getByRole('button', {
+      name: 'Lock 1 day as preferred expiry',
+    });
+    await user.hover(lockOneDay);
+    expect(
+      await screen.findByRole('tooltip', { name: 'Preferred locked expiry' })
+    ).toBeInTheDocument();
+
+    await user.click(lockOneDay);
+    expect(onPreferredExpiryChange).toHaveBeenCalledWith(
+      TIME_DAYS_1_IN_MILLISECONDS
+    );
   });
 
-  it('keeps channel default distinct from no expiry in group mode', async () => {
+  it('allows locking a group preference longer than the current channel', async () => {
     const user = userEvent.setup();
-    const onChange = vi.fn();
+    const onPreferredExpiryChange = vi.fn();
     render(
       <ReticulumMessageExpiryButton
         channelExpiryDurationMs={TIME_DAYS_1_IN_MILLISECONDS}
-        onChange={onChange}
+        onChange={() => undefined}
+        onPreferredExpiryChange={onPreferredExpiryChange}
       />
     );
 
     await user.click(
       screen.getByRole('button', { name: 'Set message expiry' })
     );
-    await user.click(screen.getByRole('menuitem', { name: /Channel default/ }));
+    await user.click(
+      screen.getByRole('button', {
+        name: 'Lock 1 week as preferred expiry',
+      })
+    );
 
-    expect(onChange).toHaveBeenCalledWith(undefined);
+    expect(onPreferredExpiryChange).toHaveBeenCalledWith(
+      TIME_WEEKS_1_IN_MILLISECONDS
+    );
   });
 });

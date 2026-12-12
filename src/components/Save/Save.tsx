@@ -1,16 +1,13 @@
-import { useEffect, useState } from 'react';
+import { useContext, useEffect, useMemo, useState } from 'react';
+import isEqual from 'lodash/isEqual'; // TODO Import deep comparison utility
 import {
   hasSettingsChangedAtom,
   isUsingImportExportSettingsAtom,
+  oldPinnedAppsAtom,
+  settingsLocalLastUpdatedAtom,
   settingsQDNLastUpdatedAtom,
   sortablePinnedAppsAtom,
-  userInfoAtom,
 } from '../../atoms/global';
-import { useHasUnsavedSavedApps } from '../Apps/AppsLauncher/savedAppsSync';
-import { useLauncherBookmarks } from '../Apps/AppsLauncher/useLauncherBookmarks';
-import { useRevertSettings } from './useRevertSettings';
-import { useSaveSettingsToQdn } from './useSaveSettingsToQdn';
-import { useHasUnsavedLayouts } from './useSavedLayouts';
 import {
   Box,
   Button,
@@ -20,6 +17,8 @@ import {
   useTheme,
 } from '@mui/material';
 import { objectToBase64 } from '../../qdn/encryption/group-encryption';
+import { QORTAL_APP_CONTEXT } from '../../App';
+import { getFee } from '../../background/background.ts';
 import { CustomizedSnackbars } from '../Snackbar/Snackbar';
 import { SaveIcon } from '../../assets/Icons/SaveIcon';
 import SaveRoundedIcon from '@mui/icons-material/SaveRounded';
@@ -34,7 +33,8 @@ import {
   uint8ArrayToObject,
 } from '../../encryption/encryption.ts';
 import { useTranslation } from 'react-i18next';
-import { useAtom, useAtomValue, useSetAtom } from 'jotai';
+import { useAtom, useSetAtom } from 'jotai';
+import { TIME_MINUTES_1_IN_MILLISECONDS } from '../../constants/constants.ts';
 import {
   dialogInfoCardSx,
   getDialogPaperSx,
@@ -81,7 +81,10 @@ export const Save = ({
   iconSx = undefined,
 }) => {
   const [pinnedApps, setPinnedApps] = useAtom(sortablePinnedAppsAtom);
-  const settingsQdnLastUpdated = useAtomValue(settingsQDNLastUpdatedAtom);
+  const [settingsQdnLastUpdated, setSettingsQdnLastUpdated] = useAtom(
+    settingsQDNLastUpdatedAtom
+  );
+  const [settingsLocalLastUpdated] = useAtom(settingsLocalLastUpdatedAtom);
   const setHasSettingsChangedAtom = useSetAtom(hasSettingsChangedAtom);
   const [isUsingImportExportSettings, setIsUsingImportExportSettings] = useAtom(
     isUsingImportExportSettingsAtom
@@ -90,38 +93,123 @@ export const Save = ({
   const [openSnack, setOpenSnack] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [infoSnack, setInfoSnack] = useState(null);
+  const [oldPinnedApps, setOldPinnedApps] = useAtom(oldPinnedAppsAtom);
+
   const [openDialog, setOpenDialog] = useState(false);
+  const { show } = useContext(QORTAL_APP_CONTEXT);
   const theme = useTheme();
   const { t } = useTranslation(['auth', 'core', 'group', 'question']);
 
-  const myAddress = useAtomValue(userInfoAtom)?.address ?? null;
-  // The bookmarks and folders are saved with the pins: a change to them is
-  // a change to save too.
-  const { data: bookmarks } = useLauncherBookmarks(myAddress, true);
-  const hasLauncherChanged = useHasUnsavedSavedApps(myAddress, bookmarks);
-  // Home's layout and the side panel are saved with them too.
-  const hasLayoutsChanged = useHasUnsavedLayouts(myAddress);
-  const hasChanged = hasLauncherChanged || hasLayoutsChanged;
-  const saveSettings = useSaveSettingsToQdn(myAddress, myName);
-  const revertSettings = useRevertSettings(myAddress);
+  const hasChanged = useMemo(() => {
+    const newChanges = {
+      sortablePinnedApps: pinnedApps.map((item) => {
+        return {
+          name: item?.name,
+          service: item?.service,
+        };
+      }),
+    };
+    const oldChanges = {
+      sortablePinnedApps: oldPinnedApps.map((item) => {
+        return {
+          name: item?.name,
+          service: item?.service,
+        };
+      }),
+    };
+    if (settingsQdnLastUpdated === -100) return false;
+    return (
+      !isEqual(oldChanges, newChanges) &&
+      settingsQdnLastUpdated < settingsLocalLastUpdated
+    );
+  }, [
+    oldPinnedApps,
+    pinnedApps,
+    settingsQdnLastUpdated,
+    settingsLocalLastUpdated,
+  ]);
 
   useEffect(() => {
     setHasSettingsChangedAtom(hasChanged);
   }, [hasChanged]);
 
-  const saveToQdn = async ({ overwrite = false } = {}) => {
+  const saveToQdn = async () => {
     try {
       setIsLoading(true);
-      const outcome = await saveSettings({ overwrite });
-      if (outcome === 'saved') {
-        setInfoSnack({
-          type: 'success',
-          message: t('core:message.success.published_qdn', {
+      const data64 = await objectToBase64({
+        sortablePinnedApps: pinnedApps.map((item) => {
+          return {
+            name: item?.name,
+            service: item?.service,
+          };
+        }),
+      });
+      const encryptData = await new Promise((res, rej) => {
+        window
+          .sendMessage(
+            'ENCRYPT_DATA',
+            {
+              data64,
+            },
+            TIME_MINUTES_1_IN_MILLISECONDS
+          )
+          .then((response) => {
+            if (response.error) {
+              rej(response?.message);
+              return;
+            } else {
+              res(response);
+            }
+          })
+          .catch((error) => {
+            console.error('Failed qortalRequest', error);
+          });
+      });
+      if (encryptData && !encryptData?.error) {
+        const fee = await getFee('ARBITRARY');
+
+        await show({
+          message: t('core:message.question.publish_qdn', {
             postProcess: 'capitalizeFirstChar',
           }),
+          publishFee: fee.fee + ' QORT',
         });
-        setOpenSnack(true);
-        setOpenDialog(false);
+        const response = await new Promise((res, rej) => {
+          window
+            .sendMessage('publishOnQDN', {
+              data: encryptData,
+              identifier: 'ext_saved_settings',
+              service: 'DOCUMENT_PRIVATE',
+              uploadType: 'base64',
+            })
+            .then((response) => {
+              if (!response?.error) {
+                res(response);
+                return;
+              }
+              rej(response.error);
+            })
+            .catch((error) => {
+              rej(
+                error.message ||
+                  t('core:message.error.generic', {
+                    postProcess: 'capitalizeFirstChar',
+                  })
+              );
+            });
+        });
+        if (response?.identifier) {
+          setOldPinnedApps(pinnedApps);
+          setSettingsQdnLastUpdated(Date.now());
+          setInfoSnack({
+            type: 'success',
+            message: t('core:message.success.published_qdn', {
+              postProcess: 'capitalizeFirstChar',
+            }),
+          });
+          setOpenSnack(true);
+          setAnchorEl(null);
+        }
       }
     } catch (error) {
       setInfoSnack({
@@ -143,9 +231,9 @@ export const Save = ({
   };
 
   const revertChanges = () => {
+    setPinnedApps(oldPinnedApps);
+    saveToLocalStorage('ext_saved_settings', 'sortablePinnedApps', null);
     setOpenDialog(false);
-    // The pins, and with them the bookmarks, the folders and the arrangement.
-    void revertSettings();
   };
 
   return (
@@ -331,7 +419,7 @@ export const Save = ({
                       <LoadingButton
                         size="small"
                         loading={isLoading}
-                        onClick={() => saveToQdn()}
+                        onClick={saveToQdn}
                         variant="contained"
                         sx={getDialogPrimaryButtonSx(theme)}
                       >
@@ -438,7 +526,7 @@ export const Save = ({
                         <LoadingButton
                           size="small"
                           loading={isLoading}
-                          onClick={() => saveToQdn({ overwrite: true })}
+                          onClick={saveToQdn}
                           variant="contained"
                           sx={getDialogPrimaryButtonSx(theme)}
                         >
@@ -501,6 +589,7 @@ export const Save = ({
                     }
                   );
                   setPinnedApps(responseData);
+                  setOldPinnedApps(responseData);
                   setIsUsingImportExportSettings(true);
                 }
               } catch (error) {

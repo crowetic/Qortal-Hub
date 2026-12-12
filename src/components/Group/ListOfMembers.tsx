@@ -39,9 +39,6 @@ import {
 import { QortalLandAvailabilityTags } from '../QortalLand/QortalLandAvailabilityTags';
 import { MemberCategoryHeader } from './MemberCategoryHeader';
 import { executeEvent } from '../../utils/events';
-import { useMemberChosenName } from '../Chat/memberChosenNames';
-import { MemberNameWithPrimary } from './MemberNameWithPrimary';
-import { GROUP_ROLES_CHANGED_EVENT } from './useOpenGroupRoles';
 
 const MEMBER_ROW_HEIGHT = 64;
 const QORTAL_LAND_REMOTE_TTL_MS = 30_000;
@@ -59,8 +56,7 @@ const ListOfMembers = ({
   reticulumUserCards = false,
 }) => {
   const [popoverAnchor, setPopoverAnchor] = useState(null); // Track which list item the popover is anchored to
-  // The member whose actions are open: rows move when the list changes.
-  const [openPopoverMember, setOpenPopoverMember] = useState(null);
+  const [openPopoverIndex, setOpenPopoverIndex] = useState(null); // Track which list item has the popover open
   const [isLoadingKick, setIsLoadingKick] = useState(false);
   const [isLoadingBan, setIsLoadingBan] = useState(false);
   const [isLoadingMakeAdmin, setIsLoadingMakeAdmin] = useState(false);
@@ -82,7 +78,6 @@ const ListOfMembers = ({
   const onlineAddresses = useOnlineAddresses();
   const statusMap = useAtomValue(statusMapAtom);
   const currentAddress = useAtomValue(userInfoAtom)?.address;
-  const chosenNameOf = useMemberChosenName(currentAddress, groupId);
   const reticulumTextScale = useAtomValue(reticulumChatTextScaleAtom);
   const compactTextSize =
     reticulumTextScale === 'high'
@@ -381,37 +376,15 @@ const ListOfMembers = ({
     t,
   ]);
 
-  const handlePopoverOpen = (event, address) => {
+  const handlePopoverOpen = (event, index) => {
     setPopoverAnchor(event.currentTarget);
-    setOpenPopoverMember(address);
+    setOpenPopoverIndex(index);
   };
 
   const handlePopoverClose = () => {
     setPopoverAnchor(null);
-    setOpenPopoverMember(null);
+    setOpenPopoverIndex(null);
   };
-
-  // Its member left the list: the actions close rather than open again
-  // if they come back.
-  useEffect(() => {
-    if (
-      openPopoverMember !== null &&
-      !categorizedRows.some((row) => row?.member?.member === openPopoverMember)
-    ) {
-      setPopoverAnchor(null);
-      setOpenPopoverMember(null);
-    }
-  }, [categorizedRows, openPopoverMember]);
-
-  // The account stopped being the owner while the actions were open (Core
-  // shows another owner): they close, rather than open again by themselves
-  // if it becomes the owner again.
-  useEffect(() => {
-    if (!isOwner) {
-      setPopoverAnchor(null);
-      setOpenPopoverMember(null);
-    }
-  }, [isOwner]);
 
   const handleKick = async (address) => {
     try {
@@ -441,7 +414,6 @@ const ListOfMembers = ({
               });
               setOpenSnack(true);
               handlePopoverClose();
-              executeEvent(GROUP_ROLES_CHANGED_EVENT, { groupId });
               res(response);
               return;
             }
@@ -503,7 +475,6 @@ const ListOfMembers = ({
               });
               setOpenSnack(true);
               handlePopoverClose();
-              executeEvent(GROUP_ROLES_CHANGED_EVENT, { groupId });
               res(response);
               return;
             }
@@ -561,7 +532,6 @@ const ListOfMembers = ({
               });
               setOpenSnack(true);
               handlePopoverClose();
-              executeEvent(GROUP_ROLES_CHANGED_EVENT, { groupId });
               res(response);
               return;
             }
@@ -619,7 +589,6 @@ const ListOfMembers = ({
               });
               setOpenSnack(true);
               handlePopoverClose();
-              executeEvent(GROUP_ROLES_CHANGED_EVENT, { groupId });
               res(response);
               return;
             }
@@ -700,9 +669,6 @@ const ListOfMembers = ({
     const hasUnsafeMemberName = Boolean(
       member?.primaryName && hasInvisibleCharacters(member.primaryName)
     );
-    // The name the member uses, when it isn't their primary one.
-    const memberPrimaryName = member?.primaryName || member?.name;
-    const memberChosenName = chosenNameOf(member?.member, memberPrimaryName);
     const popoverWidth =
       popoverAnchor?.getBoundingClientRect?.().width || (compact ? 240 : 325);
     const memberRole =
@@ -814,7 +780,7 @@ const ListOfMembers = ({
                   overflow: 'hidden',
                   textOverflow: 'ellipsis',
                   whiteSpace: 'nowrap',
-                  ...(hasUnsafeMemberName && !memberChosenName
+                  ...(hasUnsafeMemberName
                     ? {
                         textDecorationColor: theme.palette.error.main,
                         textDecorationLine: 'line-through',
@@ -823,14 +789,7 @@ const ListOfMembers = ({
                     : {}),
                 }}
               >
-                {memberChosenName ? (
-                  <MemberNameWithPrimary
-                    chosenName={memberChosenName}
-                    primaryName={memberPrimaryName}
-                  />
-                ) : (
-                  memberLabel
-                )}
+                {memberLabel}
               </Box>
               {memberRole && memberLandPresence && (
                 <Box
@@ -870,7 +829,7 @@ const ListOfMembers = ({
       <div key={semanticRowKey} style={style}>
         {isOwner && (
           <Popover
-            open={openPopoverMember === member?.member}
+            open={openPopoverIndex === index}
             anchorEl={popoverAnchor}
             onClose={handlePopoverClose}
             transformOrigin={{
@@ -1001,7 +960,7 @@ const ListOfMembers = ({
                     ? (event) => {
                         event.preventDefault();
                         event.stopPropagation();
-                        handlePopoverOpen(event, member.member);
+                        handlePopoverOpen(event, index);
                       }
                     : undefined
                 }
@@ -1026,9 +985,7 @@ const ListOfMembers = ({
           ) : (
             <ListItemButton
               onClick={
-                isOwner
-                  ? (event) => handlePopoverOpen(event, member.member)
-                  : undefined
+                isOwner ? (event) => handlePopoverOpen(event, index) : undefined
               }
               sx={{
                 borderRadius: compact ? '6px' : undefined,

@@ -15,77 +15,21 @@ type Grants = {
   writes: Map<string, string>;
 };
 
-type PickerOptions = {
-  /** Where the picker opens, e.g. the folder used last time. */
-  defaultPath?: unknown;
-  /** Count the zipped files modified after this time (ms). */
-  changedSince?: unknown;
-};
-
-const pickerOptions = (value: unknown): PickerOptions =>
-  value && typeof value === 'object' ? (value as PickerOptions) : {};
-
-/**
- * Where to open the picker. Only a hint for the dialog: it grants nothing,
- * and a path that no longer exists opens the usual picker instead.
- */
-async function pickerDefaultPath(options: unknown): Promise<string | null> {
-  const { defaultPath } = pickerOptions(options);
-  if (
-    typeof defaultPath !== 'string' ||
-    !isAbsolute(defaultPath) ||
-    defaultPath.includes('\0')
-  ) {
-    return null;
-  }
-  try {
-    await fs.stat(defaultPath);
-    return resolve(defaultPath);
-  } catch {
-    return null;
-  }
-}
-
-function changedSince(options: unknown): number | null {
-  const { changedSince: since } = pickerOptions(options);
-  return typeof since === 'number' && Number.isFinite(since) && since > 0
-    ? since
-    : null;
-}
-
-/**
- * How many of the zip's files were modified after `since`. It counts the
- * zip's own entries, so it skips exactly what the zip skips.
- */
-async function countFilesChangedSince(
-  root: string,
-  zip: Pick<AdmZip, 'getEntries'>,
-  since: number
-): Promise<number> {
-  let changed = 0;
-  for (const entry of zip.getEntries()) {
-    if (entry.isDirectory) continue;
-    try {
-      const stats = await fs.stat(join(root, ...entry.entryName.split('/')));
-      if (stats.isFile() && stats.mtimeMs > since) changed += 1;
-    } catch {
-      // Gone since it was zipped.
-    }
-  }
-  return changed;
-}
-
 export function installMainWindowFileCleanup(
   contents: Pick<WebContents, 'id' | 'on'>,
-  cleanup: (contentsId: number) => void
+  revokeFiles: (contentsId: number) => void,
+  cleanupSaves: () => void
 ): void {
-  // Capture identity while alive: shutdown callbacks must not look up the
-  // BrowserWindow's webContents or read properties from destroyed objects.
+  // Capture native identity while the window is alive. The destroyed event
+  // must not look up BrowserWindow.webContents or read native object getters.
   const contentsId = contents.id;
-  const reset = () => cleanup(contentsId);
-  contents.on('did-navigate', reset);
-  contents.on('render-process-gone', reset);
-  contents.on('destroyed', reset);
+  const cleanup = () => {
+    revokeFiles(contentsId);
+    cleanupSaves();
+  };
+  contents.on('did-navigate', cleanup);
+  contents.on('render-process-gone', cleanup);
+  contents.on('destroyed', cleanup);
 }
 
 // Keep the renderer API compatible, but only accept paths selected by a native
@@ -148,14 +92,11 @@ export function registerMainWindowFileIpc({
     return current;
   };
 
-  ipcMain.handle('dialog:openFile', async (event, options) => {
+  ipcMain.handle('dialog:openFile', async (event) => {
     const { grants, checkLive } = capture(event);
-    const defaultPath = await pickerDefaultPath(options);
-    checkLive();
     const result = await dialog.showOpenDialog({
       properties: ['openFile'],
       filters: [{ name: 'ZIP Files', extensions: ['zip'] }],
-      ...(defaultPath ? { defaultPath } : {}),
     });
     checkLive();
     if (result.canceled || !result.filePaths[0]) return undefined;
@@ -171,15 +112,12 @@ export function registerMainWindowFileIpc({
     checkLive();
     return fs.readFile(target);
   });
-  ipcMain.handle('fs:selectAndZip', async (event, existingPath, options) => {
+  ipcMain.handle('fs:selectAndZip', async (event, existingPath) => {
     const { grants, checkLive } = capture(event);
     let directoryPath = existingPath;
     if (!directoryPath) {
-      const defaultPath = await pickerDefaultPath(options);
-      checkLive();
       const result = await dialog.showOpenDialog({
         properties: ['openDirectory'],
-        ...(defaultPath ? { defaultPath } : {}),
       });
       checkLive();
       if (result.canceled || !result.filePaths[0]) return null;
@@ -192,12 +130,7 @@ export function registerMainWindowFileIpc({
     checkLive();
     const zip = new AdmZip();
     zip.addLocalFolder(target);
-    const buffer = zip.toBuffer();
-    const since = changedSince(options);
-    if (since === null) return { buffer, directoryPath };
-    const changedFiles = await countFilesChangedSince(target, zip, since);
-    checkLive();
-    return { buffer, directoryPath, changedFiles };
+    return { buffer: zip.toBuffer(), directoryPath };
   });
   ipcMain.handle('file:startStreamSave', async (event, options) => {
     const { grants, checkLive } = capture(event);

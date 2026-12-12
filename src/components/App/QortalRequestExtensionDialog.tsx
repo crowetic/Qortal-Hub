@@ -7,8 +7,6 @@ import {
   alpha,
   useTheme,
 } from '@mui/material';
-import { useEffect, useState } from 'react';
-import { useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import { JsonView, allExpanded, darkStyles } from 'react-json-view-lite';
 import 'react-json-view-lite/dist/index.css';
@@ -19,33 +17,10 @@ import { ErrorText } from '../index';
 import PriorityHighIcon from '@mui/icons-material/PriorityHigh';
 import ShieldOutlinedIcon from '@mui/icons-material/ShieldOutlined';
 import RadioButtonUncheckedRoundedIcon from '@mui/icons-material/RadioButtonUncheckedRounded';
-import { useAcceptDelay } from '../../hooks/useAcceptDelay';
-import {
-  DECLINE_GUARD_MS,
-  permissionSecondsLeft,
-  QORTAL_REQUEST_COUNTDOWN_SECONDS,
-} from '../../qortal/permissionPromptQueue';
-import type { RequestingApp } from '../../qortal/requestingApp';
 import {
   QortalRequestDetails,
   QortalRequestDetailsData,
 } from './QortalRequestDetails';
-import { appLockedAtom } from '../../atoms/presence';
-import type {
-  ApprovalBudgetInfo,
-  ApprovalBudgetNote,
-  ApprovalBudgetTopUp,
-} from '../../qortal/appBudgetApproval';
-import {
-  BudgetRefillSection,
-  refillMinimum,
-} from '../AppBudgets/BudgetRefillSection';
-import { isDraftValid } from '../AppBudgets/BudgetChoices';
-import {
-  draftAnswer,
-  newBudgetDraft,
-  type BudgetDraft,
-} from '../AppBudgets/budgetDraft';
 
 const QORTAL_REQUEST_DIALOG_Z_INDEX = 11000;
 
@@ -63,31 +38,16 @@ export type MessageQortalRequestExtension = {
   checkbox1?: { label?: string; value?: boolean };
   confirmCheckbox?: boolean;
   confirmCheckboxLabel?: string;
-  /** When the requester stops waiting for an answer (ms since the epoch). */
-  expiresAt?: number;
-  /** The app that asks, from the request's tab. Null when Hub can't tell. */
-  requestingApp?: RequestingApp | null;
-  /** Sent by one of Hub's own pages: no app is named. */
-  fromHub?: boolean;
-  /**
-   * Why the app's budget doesn't pay for this request: used up or ended (the
-   * window offers to refill it), at its limit, or a publish that would replace
-   * something already published or that the app is publishing right now.
-   */
-  budget?: ApprovalBudgetInfo | ApprovalBudgetNote | null;
 };
 
 type QortalRequestExtensionDialogProps = {
   open: boolean;
-  /** The request on screen. A new object means a new request. */
   message: MessageQortalRequestExtension | null | Record<string, unknown>;
   sendPaymentError: string;
   confirmRequestRead: boolean;
   onConfirmRequestReadChange: (checked: boolean) => void;
   onCheckbox1Change: (checked: boolean) => void;
   onAccept: () => void;
-  /** "Top up and approve": refill the app's budget, then accept. */
-  onAcceptWithTopUp?: (topUp: ApprovalBudgetTopUp) => void;
   onCancel: () => void;
   onCountdownComplete: () => void;
 };
@@ -100,68 +60,24 @@ export function QortalRequestExtensionDialog({
   onConfirmRequestReadChange,
   onCheckbox1Change,
   onAccept,
-  onAcceptWithTopUp,
   onCancel,
   onCountdownComplete,
 }: QortalRequestExtensionDialogProps) {
   const theme = useTheme();
   const { t } = useTranslation(['core', 'question']);
-  const isAppLocked = useAtomValue(appLockedAtom);
-  // A request still on screen when Hub locks is declined: nothing waits to be
-  // answered behind the lock screen.
-  useEffect(() => {
-    if (open && isAppLocked) onCancel();
-  }, [open, isAppLocked, onCancel]);
-  const requestMessage = (message || {}) as MessageQortalRequestExtension;
-  const requestingApp = requestMessage.requestingApp ?? null;
-  const fromHub = requestMessage.fromHub === true;
-  // Each request on screen gets its own countdown, checkboxes and second
-  // before Accept, also when one follows another without the dialog closing.
-  // A request that waited behind others counts down only the time it has left.
-  const [shownRequest, setShownRequest] = useState(() => ({
-    message,
-    key: 0,
-    secondsLeft: permissionSecondsLeft(requestMessage.expiresAt, Date.now()),
-  }));
-  if (shownRequest.message !== message) {
-    setShownRequest({
-      message,
-      key: shownRequest.key + 1,
-      secondsLeft: permissionSecondsLeft(requestMessage.expiresAt, Date.now()),
-    });
-  }
-  const acceptReady = useAcceptDelay(open, message);
-  const declineReady = useAcceptDelay(open, message, DECLINE_GUARD_MS);
-  const canAccept =
-    acceptReady && (!requestMessage.confirmCheckbox || confirmRequestRead);
-  const budgetInfo = requestMessage.budget ?? null;
-  const refill =
-    budgetInfo?.state === 'used_up' || budgetInfo?.state === 'ended'
-      ? budgetInfo
-      : null;
-  // The refill choices start afresh for each request on screen.
-  const [budgetDraftOf, setBudgetDraftOf] = useState<{
-    key: number;
-    draft: BudgetDraft;
-  } | null>(null);
-  const budgetDraft =
-    budgetDraftOf?.key === shownRequest.key
-      ? budgetDraftOf.draft
-      : newBudgetDraft(refill?.limits);
-  const setBudgetDraft = (draft: BudgetDraft) =>
-    setBudgetDraftOf({ key: shownRequest.key, draft });
-  const now = Date.now();
-  const canTopUp =
-    !!refill &&
-    !!onAcceptWithTopUp &&
-    canAccept &&
-    isDraftValid(budgetDraft, now, { minAmount: refillMinimum(refill) });
-  const appNameForBudget = requestingApp?.name ?? '';
+  const requestMessage = (message || {}) as MessageQortalRequestExtension & {
+    appName?: string;
+    sourceKind?: string;
+    sourceLabel?: string;
+  };
+  const canAccept = !requestMessage.confirmCheckbox || confirmRequestRead;
   const bodyLines = [
     requestMessage.text2,
     requestMessage.text3,
     requestMessage.text4,
   ].filter(Boolean);
+  const sourceKind = requestMessage.sourceKind || 'Q-APP';
+  const sourceLabel = requestMessage.sourceLabel || requestMessage.appName;
   const summaryText =
     requestMessage.highlightedText ||
     (requestMessage.text1?.toLowerCase().includes('authenticate')
@@ -170,19 +86,6 @@ export function QortalRequestExtensionDialog({
   const wrappingTextSx = {
     overflowWrap: 'anywhere',
     wordBreak: 'break-word',
-  };
-
-  // Why the app's budget doesn't pay for this request, in one line.
-  const budgetNoteSx = {
-    backgroundColor: alpha(theme.palette.warning.main, 0.08),
-    border: `1px solid ${alpha(theme.palette.warning.main, 0.24)}`,
-    borderRadius: '12px',
-    color: theme.palette.text.primary,
-    fontSize: '13.5px',
-    lineHeight: 1.5,
-    marginTop: '14px',
-    padding: '10px 12px',
-    ...wrappingTextSx,
   };
 
   if (!open) return null;
@@ -205,7 +108,6 @@ export function QortalRequestExtensionDialog({
       }}
     >
       <Box
-        key={shownRequest.key}
         sx={{
           backgroundColor:
             theme.palette.mode === 'dark'
@@ -261,97 +163,29 @@ export function QortalRequestExtensionDialog({
                 minWidth: 0,
               }}
             >
-              {fromHub ? null : (
-                <Box
-                  data-testid="qortal-request-app"
+              <Box
+                sx={{
+                  alignItems: 'center',
+                  color: alpha(theme.palette.text.secondary, 0.92),
+                  display: 'flex',
+                  gap: '8px',
+                }}
+              >
+                <ShieldOutlinedIcon sx={{ fontSize: '18px' }} />
+                <Typography
                   sx={{
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: '4px',
-                    minWidth: 0,
+                    fontSize: '12px',
+                    fontWeight: 700,
+                    letterSpacing: '0.08em',
+                    textTransform: 'uppercase',
+                    ...wrappingTextSx,
                   }}
                 >
-                  <Box
-                    sx={{
-                      alignItems: 'center',
-                      color: alpha(theme.palette.text.secondary, 0.92),
-                      display: 'flex',
-                      gap: '8px',
-                    }}
-                  >
-                    <ShieldOutlinedIcon sx={{ fontSize: '18px' }} />
-                    <Typography
-                      sx={{
-                        fontSize: '12px',
-                        fontWeight: 700,
-                        letterSpacing: '0.08em',
-                        textTransform: 'uppercase',
-                        ...wrappingTextSx,
-                      }}
-                    >
-                      {t('core:approval_dialog.requested_by')}
-                    </Typography>
-                  </Box>
-                  <Box
-                    sx={{
-                      alignItems: 'center',
-                      display: 'flex',
-                      flexWrap: 'wrap',
-                      gap: '2px 8px',
-                      minWidth: 0,
-                    }}
-                  >
-                    <Typography
-                      data-testid="qortal-request-app-name"
-                      sx={{
-                        color: requestingApp
-                          ? theme.palette.text.primary
-                          : theme.palette.warning.main,
-                        fontSize: '17px',
-                        fontWeight: 700,
-                        lineHeight: 1.3,
-                        minWidth: 0,
-                        overflowWrap: 'anywhere',
-                        // A name never reorders the text around it.
-                        unicodeBidi: 'isolate',
-                      }}
-                    >
-                      {requestingApp
-                        ? requestingApp.name
-                        : t('core:approval_dialog.unknown_app')}
-                    </Typography>
-                    {requestingApp?.service ? (
-                      <Typography
-                        data-testid="qortal-request-app-service"
-                        sx={{
-                          border: `1px solid ${theme.palette.divider}`,
-                          borderRadius: '6px',
-                          color: theme.palette.text.secondary,
-                          fontSize: '11px',
-                          fontWeight: 700,
-                          letterSpacing: '0.06em',
-                          lineHeight: 1.2,
-                          padding: '2px 6px',
-                        }}
-                      >
-                        {requestingApp.service}
-                      </Typography>
-                    ) : null}
-                  </Box>
-                  {requestingApp ? null : (
-                    <Typography
-                      sx={{
-                        color: theme.palette.warning.main,
-                        fontSize: '13px',
-                        lineHeight: 1.45,
-                        ...wrappingTextSx,
-                      }}
-                    >
-                      {t('core:approval_dialog.unknown_app_hint')}
-                    </Typography>
-                  )}
-                </Box>
-              )}
+                  {sourceLabel
+                    ? `${sourceKind}: ${sourceLabel}`
+                    : `${sourceKind} request`}
+                </Typography>
+              </Box>
               <TextP
                 sx={{
                   fontSize: { xs: '22px', sm: '24px' },
@@ -398,8 +232,7 @@ export function QortalRequestExtensionDialog({
             >
               <CountdownCircleTimer
                 isPlaying
-                duration={QORTAL_REQUEST_COUNTDOWN_SECONDS}
-                initialRemainingTime={shownRequest.secondsLeft}
+                duration={60}
                 colors={['#2D7FF9', '#E8A13A', '#C45151', '#C45151']}
                 colorsTime={[24, 12, 3, 0]}
                 onComplete={onCountdownComplete}
@@ -466,37 +299,6 @@ export function QortalRequestExtensionDialog({
               </Typography>
             </Box>
           </Box>
-
-          {budgetInfo?.state === 'limit' && budgetInfo.limit ? (
-            <Typography data-testid="budget-limit-note" sx={budgetNoteSx}>
-              {t(
-                budgetInfo.limit.per === 'day'
-                  ? 'core:app_budgets.refill.limit_day'
-                  : 'core:app_budgets.refill.limit_minute',
-                {
-                  name: appNameForBudget,
-                  max: budgetInfo.limit.max,
-                  postProcess: 'capitalizeFirstChar',
-                }
-              )}
-            </Typography>
-          ) : null}
-
-          {(budgetInfo?.state === 'replaces' ||
-            budgetInfo?.state === 'publishing') &&
-          appNameForBudget ? (
-            <Typography data-testid="budget-not-covered-note" sx={budgetNoteSx}>
-              {t(
-                budgetInfo.state === 'publishing'
-                  ? 'core:app_budgets.not_covered.publishing'
-                  : 'core:app_budgets.not_covered.replaces',
-                {
-                  name: appNameForBudget,
-                  postProcess: 'capitalizeFirstChar',
-                }
-              )}
-            </Typography>
-          ) : null}
 
           {requestMessage.details && (
             <>
@@ -753,53 +555,7 @@ export function QortalRequestExtensionDialog({
             </>
           )}
 
-          {refill && (
-            <>
-              <Spacer height="16px" />
-              <BudgetRefillSection
-                appName={appNameForBudget}
-                draft={budgetDraft}
-                info={refill}
-                now={now}
-                onDraftChange={setBudgetDraft}
-              />
-            </>
-          )}
-
-          {refill && onAcceptWithTopUp ? (
-            <>
-              <Spacer height="22px" />
-              <CustomButtonAccept
-                aria-disabled={!canTopUp}
-                customBgColor={theme.palette.primary.main}
-                customColor={theme.palette.primary.contrastText}
-                onClick={
-                  canTopUp
-                    ? () => onAcceptWithTopUp(draftAnswer(budgetDraft))
-                    : undefined
-                }
-                sx={{
-                  cursor: canTopUp ? 'pointer' : 'default',
-                  filter: 'none',
-                  opacity: canTopUp ? 1 : 0.35,
-                  width: '100%',
-                  '&:hover': {
-                    backgroundColor: canTopUp
-                      ? theme.palette.primary.dark
-                      : theme.palette.primary.main,
-                    color: theme.palette.primary.contrastText,
-                    opacity: canTopUp ? 1 : 0.35,
-                  },
-                }}
-              >
-                {t('core:app_budgets.refill.top_up_and_approve', {
-                  postProcess: 'capitalizeFirstChar',
-                })}
-              </CustomButtonAccept>
-            </>
-          ) : null}
-
-          <Spacer height={refill && onAcceptWithTopUp ? '12px' : '22px'} />
+          <Spacer height="22px" />
 
           <Box
             sx={{
@@ -845,7 +601,7 @@ export function QortalRequestExtensionDialog({
                   transform: 'translateY(-1px)',
                 },
               }}
-              onClick={declineReady ? onCancel : undefined}
+              onClick={onCancel}
             >
               {t('core:action.decline', { postProcess: 'capitalizeFirstChar' })}
             </CustomButtonAccept>
@@ -882,13 +638,7 @@ export function QortalRequestExtensionDialog({
               aria-disabled={!canAccept}
               onClick={canAccept ? onAccept : undefined}
             >
-              {refill
-                ? t('core:app_budgets.refill.approve_once', {
-                    postProcess: 'capitalizeFirstChar',
-                  })
-                : t('core:action.accept', {
-                    postProcess: 'capitalizeFirstChar',
-                  })}
+              {t('core:action.accept', { postProcess: 'capitalizeFirstChar' })}
             </CustomButtonAccept>
           </Box>
 

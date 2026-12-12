@@ -13,7 +13,6 @@ import { flushSync } from 'react-dom';
 import type { ReactNode } from 'react';
 import {
   closestCenter,
-  type CollisionDetection,
   DndContext,
   DragEndEvent,
   PointerSensor,
@@ -21,13 +20,15 @@ import {
   useSensors,
 } from '@dnd-kit/core';
 import {
+  arrayMove,
   horizontalListSortingStrategy,
   SortableContext,
 } from '@dnd-kit/sortable';
-import { isLauncherSubPage } from './AppsLauncher';
+import { AppsHomeDesktop } from './AppsHomeDesktop';
 import { AppsDevModeHome } from './AppsDevModeHome';
 import { Spacer } from '../../common/Spacer';
 import { getBaseApiReact } from '../../App';
+import { AppInfo } from './AppInfo';
 import {
   executeEvent,
   subscribeToEvent,
@@ -38,20 +39,19 @@ import {
   APPS_HORIZONTAL_TAB_HEIGHT_PX,
   AppsHorizontalTabAddButton,
   AppsHorizontalTabBar,
-  AppsHorizontalTabScrollArea,
   AppsHorizontalTabScroller,
   AppsParent,
 } from './Apps-styles';
 import AppViewerContainer from './AppViewerContainer';
 import TabComponent from './TabComponent';
 import ShortUniqueId from 'short-unique-id';
+import { AppPublish } from './AppPublish';
 import {
   RatingsCacheInitializer,
   useAppRatings,
 } from '../../hooks/useAppRatings';
-import { PendingVotesWatcher } from './AppPage/PendingVotesWatcher';
-import { QAppContextMenu } from './QAppContextMenu/QAppContextMenu';
-import { QAppSavesNotice } from './QAppContextMenu/QAppSavesNotice';
+import { AppsLibraryDesktop } from './AppsLibraryDesktop';
+import { AppsCategoryDesktop } from './AppsCategoryDesktop';
 import AddRoundedIcon from '@mui/icons-material/AddRounded';
 import { CustomizedSnackbars } from '../Snackbar/Snackbar';
 import {
@@ -66,20 +66,11 @@ import {
 } from '@mui/material';
 import { alpha } from '@mui/material/styles';
 import {
-  appsSubPageCanGoBackAtom,
-  enabledDevModeAtom,
   navigationControllerAtom,
   isNewTabWindowAtom,
   userInfoAtom,
 } from '../../atoms/global';
-import { allQappsAtom, availableQappsAtom } from '../../atoms/appsAtoms';
-import { useCheckedStatusesFollowNode } from './useAppStatusCheck';
-import {
-  isPinnedApp,
-  pinnedAppOfTab,
-  usePinnedAppsList,
-  useTogglePinnedApp,
-} from '../../hooks/usePinnedApps';
+import { publishEditTargetAtom } from '../../atoms/appsAtoms';
 import { useAtom, useAtomValue, useSetAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import {
@@ -100,102 +91,49 @@ import {
   getDialogSecondaryButtonSx,
 } from '../App/dialogSurface';
 
-import {
-  keptOpenNoteKey,
-  otherTabIds,
-  pickNextTabFromMru,
-  staysOpenWithOthers,
-  tabIdsToTheRight,
-  tabToShowAfterClose,
-} from './tabSelection';
-import { useHiddenAppsLoader } from './AppPage/useHiddenApps';
-import { namesOwnResources } from './libraryResources';
-import {
-  isPinnedTab,
-  moveTabWithinGroup,
-  pinnedFirst,
-  setTabPinned,
-} from './tabPinning';
-import {
-  layoutTabStrip,
-  PINNED_TAB_WIDTH_PX,
-  scrollLeftToShow,
-  TAB_IDEAL_WIDTH_PX,
-  TAB_STRIP_GAP_PX,
-  wheelScrollPx,
-} from './tabStripLayout';
-import {
-  createTabSessionWriter,
-  isPrivateTabToReopen,
-  loadTabSession,
-  reportedAppPath,
-  restoredTab,
-  serializeTabSession,
-  tabFlags,
-  type TabSession,
-  type TabSessionWriter,
-} from './tabSession';
-import { useHandlePrivateApps } from '../../hooks/useHandlePrivateApps';
-import { isSamePrivateApp } from '../../hooks/privatePinnedApps';
-import { isSameResourceIdentifier } from './resourceIdentifier';
-import {
-  canGoBackInLauncher,
-  isLauncherTab,
-  keepOpenLauncherStates,
-  launcherPageBack,
-  launcherTabToShow,
-  type LauncherTabState,
-  newLauncherTab,
-  newLauncherTabState,
-  restartLauncher,
-  showAppInfo,
-  showCategory,
-} from './launcherTabs';
-import { LauncherTabView } from './LauncherTabView';
-import { forgetTabActivity, isTabBusy } from './tabActivity';
-import {
-  holdsAnApp,
-  MAX_OPEN_APP_TABS,
-  tabAtItsPage,
-  tabsToPutToSleep,
-} from './tabSleep';
-
-import { useTabShortcuts } from './useTabShortcuts';
-
-
 const uid = new ShortUniqueId({ length: 8 });
-/** A launcher tab's page until it has one of its own. */
-const INITIAL_LAUNCHER_TAB_STATE = newLauncherTabState();
+const MAX_OPEN_APP_TABS = 10;
 const MIN_LIBRARY_APPS_BEFORE_SLOW_POLL = 10;
 /** Bounded MRU stack (tab ids only) for "last visited" after closing the active tab */
 const MAX_TAB_MRU_DEPTH = 64;
 
-/** A restored private app being downloaded and decrypted again. */
-type PrivateReopenRequest = { tabId: string; address: string };
+function pickNextTabFromMru(
+  remainingTabs: { tabId: string }[],
+  mruIds: string[]
+): { tabId: string } | null {
+  if (!remainingTabs.length) return null;
+  const ids = new Set(remainingTabs.map((t) => t.tabId));
+  for (let i = mruIds.length - 1; i >= 0; i--) {
+    const id = mruIds[i];
+    if (ids.has(id)) {
+      return remainingTabs.find((t) => t.tabId === id) ?? null;
+    }
+  }
+  return null;
+}
 
-type CloseTabsOptions = {
-  /**
-   * The tab was closed on its own: its ×, a middle click, Ctrl+W. A pinned
-   * tab closes too, and a locked one asks first. Otherwise (Close all tabs,
-   * Close other tabs, Close tabs to the right) pinned and locked tabs stay
-   * open, and a note says so.
-   */
-  direct?: boolean;
-  /** The close of a locked tab was confirmed. */
-  confirmed?: boolean;
-  /**
-   * Closed with the mouse on the strip: the tabs keep their widths until the
-   * pointer leaves it, so the next tab's × comes where the last one was.
-   */
-  holdWidths?: boolean;
-  /**
-   * The tab whose menu closed them: it shows if the tab on screen closes,
-   * as in a browser.
-   */
-  showTabId?: string;
-};
-
+/** Prefer the tab that was to the right of the closed tab; if closed tab was last, use the new last tab */
+function positionalTabAfterClose(
+  remainingTabs: { tabId: string }[],
+  removedTabId: string,
+  tabsBeforeRemove: { tabId: string }[]
+): { tabId: string } | null {
+  if (!remainingTabs.length) return null;
+  const removedIndex = tabsBeforeRemove.findIndex(
+    (tab) => tab?.tabId === removedTabId
+  );
+  if (removedIndex === -1) {
+    return remainingTabs[remainingTabs.length - 1] ?? remainingTabs[0] ?? null;
+  }
+  if (removedIndex < remainingTabs.length) {
+    return remainingTabs[removedIndex] ?? null;
+  }
+  return remainingTabs[removedIndex - 1] ?? null;
+}
 const SIDEBAR_CHROME_TRANSITION = '200ms cubic-bezier(0.2, 0, 0, 1)';
+/** Match `AppsHorizontalTabButton` ideal width for strip width math */
+const TAB_STRIP_IDEAL_TAB_PX = 180;
+const TAB_STRIP_INNER_GAP_PX = 2;
 
 const restrictTabsToHorizontalAxis = ({ transform }) => ({
   ...transform,
@@ -275,26 +213,17 @@ export const AppsDesktop = ({
   const theme = useTheme();
   const navigationController = useAtomValue(navigationControllerAtom);
   const userInfo = useAtomValue(userInfoAtom);
+  const publishEditTarget = useAtomValue(publishEditTargetAtom);
+  const setPublishEditTarget = useSetAtom(publishEditTargetAtom);
   const myName = userInfo?.name;
   const myAddress = userInfo?.address;
-  // Apps their publishers hid stay out of the library (appHidden.ts).
-  useHiddenAppsLoader(myAddress, myName);
-  // Core's answers about apps opened since are for the node in use.
-  useCheckedStatusesFollowNode();
-  const [availableQapps, setAvailableQapps] = useAtom(availableQappsAtom);
-  // Hidden from the library too: pins keep their details.
-  const allQapps = useAtomValue(allQappsAtom);
+  const [availableQapps, setAvailableQapps] = useState([]);
   const availableQappsCountRef = useRef(0);
+  const [selectedAppInfo, setSelectedAppInfo] = useState(null);
+  const [selectedCategory, setSelectedCategory] = useState(null);
   const [tabs, setTabs] = useState([]);
   const [viewerTabOrder, setViewerTabOrder] = useState<string[]>([]);
   const [selectedTab, setSelectedTab] = useState(null);
-  const selectedTabRef = useRef(selectedTab);
-  selectedTabRef.current = selectedTab;
-  // Each launcher tab's page (launcherTabs.ts), by tab id.
-  const [launcherTabStates, setLauncherTabStates] = useState<
-    Record<string, LauncherTabState>
-  >({});
-  // Only Dev Mode's own new tab page sets it now: the launcher is a tab.
   const [isNewTabWindow, setIsNewTabWindow] = useAtom(isNewTabWindowAtom);
   const [categories, setCategories] = useState([]);
   const iframeRefs = useRef({});
@@ -308,66 +237,34 @@ export const AppsDesktop = ({
     type: 'warning' | 'error' | 'success' | 'info';
   } | null>(null);
   const [sidebarOffsetPx, setSidebarOffsetPx] = useState(0);
+  const [isAddTabFocused, setIsAddTabFocused] = useState(false);
+  const [isAddTabWaitingForPointerMove, setIsAddTabWaitingForPointerMove] =
+    useState(false);
+  const addTabPointerOriginRef = useRef<{ x: number; y: number } | null>(null);
+  const latestPointerPositionRef = useRef<{ x: number; y: number } | null>(
+    null
+  );
+  const [pendingVisualTabActivationId, setPendingVisualTabActivationId] =
+    useState<string | null>(null);
+  const [delayedVisualActiveTabId, setDelayedVisualActiveTabId] = useState<
+    string | null
+  >(null);
   const [enteringTabIds, setEnteringTabIds] = useState<string[]>([]);
-  const [tabWidthPx, setTabWidthPx] = useState(TAB_IDEAL_WIDTH_PX);
-  // While tabs are closed with the mouse, the others keep the width they had
-  // (null when they don't): the tab that moves up comes with its × under the
-  // pointer, as in a browser. They still shrink to fit, in a narrower
-  // window for one, but they never grow until the hold ends.
-  const [heldTabWidthPx, setHeldTabWidthPx] = useState<number | null>(null);
-  const shownTabWidthPx =
-    heldTabWidthPx === null ? tabWidthPx : Math.min(heldTabWidthPx, tabWidthPx);
-  // The tab on screen after a close with the mouse: it waits for the hold to
-  // end before it scrolls into view. A tab chosen meanwhile doesn't wait.
-  const heldShownTabIdRef = useRef<string | null>(null);
+  const [tabStripCompresses, setTabStripCompresses] = useState(false);
   const tabScrollerRef = useRef<HTMLDivElement | null>(null);
-  const tabScrollAreaRef = useRef<HTMLDivElement | null>(null);
   const tabAddButtonRef = useRef<HTMLButtonElement | null>(null);
+  const [librarySearchRequest, setLibrarySearchRequest] = useState<{
+    nonce: number;
+    query: string;
+  }>({ nonce: 0, query: '' });
   const tabsToNavTimeoutRef = useRef<number | null>(null);
+  const tabActivationTimeoutRef = useRef<number | null>(null);
   const tabEntryCleanupTimeoutRef = useRef<number | null>(null);
-  // Updates sent a moment after a tab changes: none may come once this view
-  // is gone (a sign-out, the window closing).
-  const lateEventTimersRef = useRef(new Set<number>());
-  const sendLater = useCallback((send: () => void, delayMs: number) => {
-    const timer = window.setTimeout(() => {
-      lateEventTimersRef.current.delete(timer);
-      send();
-    }, delayMs);
-    lateEventTimersRef.current.add(timer);
-  }, []);
   const recentTabIdsRef = useRef<string[]>([]);
   const tabPointerUnlockTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
     null
   );
   const tabInteractionLockedRef = useRef(false);
-  // The account whose open tabs are kept (tabSession.ts), once they are read.
-  const [sessionAddress, setSessionAddress] = useState<string | null>(null);
-  const storedSessionRef = useRef<TabSession | null>(null);
-  const sessionWriterRef = useRef<TabSessionWriter | null>(null);
-  // The tabs whose app is loaded (awake). A restored tab loads the first time
-  // it is selected. Past MAX_AWAKE_APP_TABS apps, the one viewed least
-  // recently goes to sleep (tabSleep.ts), and loads again when selected.
-  const [shownTabIds, setShownTabIds] = useState<Set<string>>(() => new Set());
-  const shownTabIdsRef = useRef(shownTabIds);
-  shownTabIdsRef.current = shownTabIds;
-  const { openApp: openPrivateApp } = useHandlePrivateApps();
-  // The hook hands out a new `openApp` on every render: keep the latest.
-  const openPrivateAppRef = useRef(openPrivateApp);
-  openPrivateAppRef.current = openPrivateApp;
-  // Restored private apps being downloaded and decrypted again, by tab.
-  const reopenRequestsRef = useRef<Map<string, PrivateReopenRequest>>(
-    new Map()
-  );
-  // What a request is checked against when it ends: the tabs and the account
-  // as last drawn, and whether this view is still there (signing out removes
-  // it, and the next account gets a new one).
-  const tabsRef = useRef(tabs);
-  tabsRef.current = tabs;
-  const myAddressRef = useRef(myAddress);
-  myAddressRef.current = myAddress;
-  const navigationControllerRef = useRef(navigationController);
-  navigationControllerRef.current = navigationController;
-  const isMountedRef = useRef(true);
   const sensors = useSensors(
     useSensor(PointerSensor, {
       activationConstraint: {
@@ -377,220 +274,25 @@ export const AppsDesktop = ({
   );
   const { t } = useTranslation(['auth', 'core', 'group', 'question']);
 
-  // The open tabs come back after a restart: once, when the account is first
-  // known, and never over tabs already opened in this run.
-  useEffect(() => {
-    if (!myAddress || sessionAddress) return;
-    const saved = loadTabSession(myAddress, MAX_OPEN_APP_TABS);
-    storedSessionRef.current = saved;
-    if (tabs.length === 0 && saved.tabs.length > 0) {
-      setTabs(pinnedFirst(saved.tabs.map(restoredTab)));
-      // Hub starts on Home and its Apps button opens the launcher, so no
-      // restored tab is selected, and none loads, until one is chosen. The
-      // one that was selected is the first Hub falls back to.
-      recentTabIdsRef.current = saved.selectedTabId
-        ? [saved.selectedTabId]
-        : [];
-    }
-    setSessionAddress(myAddress);
-  }, [myAddress, sessionAddress, tabs.length]);
-
-  useEffect(() => {
-    if (!sessionAddress) return;
-    const writer = createTabSessionWriter(sessionAddress, {
-      saved: storedSessionRef.current ?? undefined,
-    });
-    sessionWriterRef.current = writer;
-    const flush = () => writer.flush();
-    window.addEventListener('pagehide', flush);
-    window.addEventListener('beforeunload', flush);
-    return () => {
-      window.removeEventListener('pagehide', flush);
-      window.removeEventListener('beforeunload', flush);
-      writer.flush();
-      sessionWriterRef.current = null;
-    };
-  }, [sessionAddress]);
-
-  // Saves the tabs, their order, the selected one (or, while none is, the
-  // last one selected) and where each app is. Launcher tabs are not kept, so
-  // while one shows, the tab kept as selected is the last other one viewed.
-  useEffect(() => {
-    if (!sessionAddress || myAddress !== sessionAddress) return;
-    const selectedTabId =
-      (isLauncherTab(selectedTab) ? null : selectedTab?.tabId) ??
-      pickNextTabFromMru(
-        tabs.filter((tab) => !isLauncherTab(tab)),
-        recentTabIdsRef.current
-      )?.tabId;
-    sessionWriterRef.current?.update(
-      serializeTabSession(tabs, selectedTabId, MAX_OPEN_APP_TABS, (tab) =>
-        reportedAppPath(tab, navigationController?.[tab.tabId]?.currentLink)
-      )
-    );
-  }, [
-    myAddress,
-    navigationController,
-    selectedTab?.tabId,
-    sessionAddress,
-    tabs,
-  ]);
-
-  // An app keeps its tab awake while it waits for Hub or saves a file
-  // (tabActivity.ts), and while its webview says sound is playing.
-  const isTabKeptAwake = useCallback((tab) => {
-    if (isTabBusy(tab?.tabId)) return true;
-    try {
-      return !!iframeRefs.current[tab?.tabId]?.current?.isCurrentlyAudible?.();
-    } catch {
-      return false;
-    }
-  }, []);
-
-  // The tab selected loads. If that makes more apps loaded than
-  // MAX_AWAKE_APP_TABS, the ones viewed least recently that can sleep go to
-  // sleep, each keeping the page its app was on to load at when selected.
-  // An app that takes the place of the launcher tab on screen keeps its tab
-  // id, so this runs again when the tab on screen starts holding an app.
-  const selectedHoldsAnApp = holdsAnApp(selectedTab);
-  useEffect(() => {
-    const tabId = selectedTab?.tabId;
-    if (!tabId) return;
-    // Closed tabs leave the set.
-    const open = new Set(tabsRef.current.map((tab) => tab?.tabId));
-    const awake = new Set(
-      [...shownTabIdsRef.current].filter((id) => open.has(id))
-    ).add(tabId);
-    // A private app still waiting to be reopened has nothing loaded yet.
-    const waiting = new Set(
-      tabsRef.current.filter(isPrivateTabToReopen).map((tab) => tab.tabId)
-    );
-    const sleepers = tabsToPutToSleep({
-      awakeTabIds: new Set([...awake].filter((id) => !waiting.has(id))),
-      isBusy: isTabKeptAwake,
-      recentTabIds: [...recentTabIdsRef.current, tabId],
-      shownTabId: tabId,
-      tabs: tabsRef.current,
-    });
-    if (sleepers.length > 0) {
-      const asleep = new Set(sleepers);
-      const links = navigationControllerRef.current;
-      sleepers.forEach((id) => awake.delete(id));
-      setTabs((prev) => {
-        let changed = false;
-        const next = prev.map((tab) => {
-          if (!asleep.has(tab?.tabId)) return tab;
-          const atItsPage = tabAtItsPage(tab, links?.[tab.tabId]?.currentLink);
-          if (atItsPage !== tab) changed = true;
-          return atItsPage;
-        });
-        return changed ? next : prev;
-      });
-    }
-    const current = shownTabIdsRef.current;
-    if (
-      awake.size !== current.size ||
-      [...awake].some((id) => !current.has(id))
-    ) {
-      setShownTabIds(awake);
-    }
-  }, [isTabKeptAwake, selectedHoldsAnApp, selectedTab?.tabId]);
-
-  useEffect(() => {
-    isMountedRef.current = true;
-    const requests = reopenRequestsRef.current;
-    return () => {
-      isMountedRef.current = false;
-      requests.clear();
-    };
-  }, []);
-
-  // A request still counts while this view shows the account that made it
-  // and its tab is still in the strip, waiting for its app.
-  const isReopenWanted = useCallback(
-    (request: PrivateReopenRequest) =>
-      isMountedRef.current &&
-      myAddressRef.current === request.address &&
-      reopenRequestsRef.current.get(request.tabId) === request &&
-      tabsRef.current.some(
-        (tab) => tab?.tabId === request.tabId && isPrivateTabToReopen(tab)
-      ),
-    []
-  );
-
-  // The reopened app takes its tab's place and keeps the tab's marks. The
-  // selection stays as it is: the app shows only if its tab is selected.
-  const finishReopen = useCallback(
-    (request: PrivateReopenRequest, appTab) => {
-      if (!isReopenWanted(request)) return;
-      const waiting = tabsRef.current.find(
-        (tab) => tab?.tabId === request.tabId
-      );
-      const reopened = {
-        ...tabFlags(waiting),
-        ...appTab,
-        tabId: request.tabId,
-      };
-      setTabs((prev) =>
-        prev.map((tab) =>
-          tab?.tabId === request.tabId && isPrivateTabToReopen(tab)
-            ? reopened
-            : tab
-        )
-      );
-      setSelectedTab((selected) =>
-        selected?.tabId === request.tabId ? reopened : selected
-      );
-    },
-    [isReopenWanted]
-  );
-
-  // A restored private app is downloaded and decrypted again when its tab is
-  // selected. The request belongs to that tab and to the account that made
-  // it: closing the tab, or signing out, drops it.
-  const reopenPrivateTab = useCallback(
-    (tab) => {
-      if (!isPrivateTabToReopen(tab)) return;
-      const address = myAddressRef.current;
-      const requests = reopenRequestsRef.current;
-      if (!address || requests.has(tab.tabId)) return;
-      const request: PrivateReopenRequest = { tabId: tab.tabId, address };
-      requests.set(tab.tabId, request);
-      Promise.resolve()
-        .then(() =>
-          openPrivateAppRef.current(
-            tab.privateAppProperties,
-            false,
-            undefined,
-            {
-              isWanted: () => isReopenWanted(request),
-              openTab: (appTab) => finishReopen(request, appTab),
-            }
-          )
-        )
-        .catch((error) => console.error(error))
-        .finally(() => {
-          if (requests.get(tab.tabId) === request) {
-            requests.delete(tab.tabId);
-          }
-        });
-    },
-    [finishReopen, isReopenWanted]
-  );
-
-  useEffect(() => {
-    if (isPrivateTabToReopen(selectedTab)) reopenPrivateTab(selectedTab);
-  }, [reopenPrivateTab, selectedTab]);
-
   const myApp = useMemo(() => {
     return availableQapps.find(
-      (app) => app.name === myName && app.service === 'APP'
+      (app) =>
+        app.name === myName &&
+        app.service ===
+          t('core:app', {
+            postProcess: 'capitalizeAll',
+          })
     );
   }, [myName, availableQapps]);
 
   const myWebsite = useMemo(() => {
     return availableQapps.find(
-      (app) => app.name === myName && app.service === 'WEBSITE'
+      (app) =>
+        app.name === myName &&
+        app.service ===
+          t('core:website', {
+            postProcess: 'capitalizeAll',
+          })
     );
   }, [myName, availableQapps]);
 
@@ -629,18 +331,6 @@ export const AppsDesktop = ({
   const viewerTabs = useMemo(() => {
     return viewerTabOrder.map((tabId) => tabsById.get(tabId)).filter(Boolean);
   }, [tabsById, viewerTabOrder]);
-
-  // `tabs` keeps the pinned tabs first; they sit apart from the others,
-  // which scroll once they are at their narrowest.
-  const pinnedTabs = useMemo(() => tabs.filter(isPinnedTab), [tabs]);
-  const unpinnedTabs = useMemo(
-    () => tabs.filter((tab) => !isPinnedTab(tab)),
-    [tabs]
-  );
-  const pinnedTabIds = useMemo(
-    () => new Set(pinnedTabs.map((tab) => tab.tabId)),
-    [pinnedTabs]
-  );
 
   useEffect(() => {
     if (tabsToNavTimeoutRef.current !== null) {
@@ -702,8 +392,10 @@ export const AppsDesktop = ({
   }, [selectedTab?.tabId]);
 
   useEffect(() => {
-    const lateEventTimers = lateEventTimersRef.current;
     return () => {
+      if (tabActivationTimeoutRef.current !== null) {
+        window.clearTimeout(tabActivationTimeoutRef.current);
+      }
       if (tabEntryCleanupTimeoutRef.current !== null) {
         window.clearTimeout(tabEntryCleanupTimeoutRef.current);
       }
@@ -711,8 +403,6 @@ export const AppsDesktop = ({
         clearTimeout(tabPointerUnlockTimerRef.current);
         tabPointerUnlockTimerRef.current = null;
       }
-      lateEventTimers.forEach((timer) => window.clearTimeout(timer));
-      lateEventTimers.clear();
       tabInteractionLockedRef.current = false;
     };
   }, []);
@@ -727,132 +417,118 @@ export const AppsDesktop = ({
     });
   }, [isNewTabWindow, onInternalTabVisibilityChange, selectedTab, show]);
 
-  // Tabs stay at their ideal width while they fit, then shrink evenly down to
-  // a minimum, after which they scroll (tabStripLayout.ts).
-  const updateTabStripLayout = useCallback(() => {
+  const updateTabStripCompression = useCallback(() => {
     const scroller = tabScrollerRef.current;
-    if (!scroller || unpinnedTabs.length === 0) {
-      setTabWidthPx(TAB_IDEAL_WIDTH_PX);
+    if (!show || !scroller || tabs.length === 0) {
+      setTabStripCompresses(false);
       return;
     }
-    if (!show || scroller.clientWidth < 32) {
+    if (scroller.clientWidth < 32) {
       return;
     }
+    const addEl = tabAddButtonRef.current;
+    const addW = addEl?.offsetWidth ?? 36;
     const cs = getComputedStyle(scroller);
     const padL = parseFloat(cs.paddingLeft) || 0;
     const padR = parseFloat(cs.paddingRight) || 0;
-    const { tabWidthPx: nextTabWidthPx } = layoutTabStrip({
-      addButtonPx: tabAddButtonRef.current?.offsetWidth ?? 36,
-      availablePx: Math.floor(scroller.clientWidth - padL - padR),
-      gapPx: parseFloat(cs.columnGap) || TAB_STRIP_GAP_PX,
-      pinnedCount: pinnedTabs.length,
-      unpinnedCount: unpinnedTabs.length,
-    });
-    setTabWidthPx(nextTabWidthPx);
-  }, [show, pinnedTabs.length, unpinnedTabs.length]);
+    const rowGap = parseFloat(cs.gap) || TAB_STRIP_INNER_GAP_PX;
+    const available = scroller.clientWidth - padL - padR - addW - rowGap;
+
+    const tabsNeed =
+      tabs.length * TAB_STRIP_IDEAL_TAB_PX +
+      Math.max(0, tabs.length - 1) * TAB_STRIP_INNER_GAP_PX;
+
+    setTabStripCompresses(tabsNeed > available + 0.5);
+  }, [show, tabs.length]);
 
   useLayoutEffect(() => {
-    updateTabStripLayout();
-    const id = window.requestAnimationFrame(() => updateTabStripLayout());
+    updateTabStripCompression();
+    const id = window.requestAnimationFrame(() => updateTabStripCompression());
     return () => window.cancelAnimationFrame(id);
-  }, [updateTabStripLayout, sidebarOffsetPx]);
+  }, [updateTabStripCompression, sidebarOffsetPx]);
 
   useLayoutEffect(() => {
     const scroller = tabScrollerRef.current;
     const addBtn = tabAddButtonRef.current;
     if (!scroller) return;
-    const ro = new ResizeObserver(() => updateTabStripLayout());
+    const ro = new ResizeObserver(() => updateTabStripCompression());
     ro.observe(scroller);
     if (addBtn) {
       ro.observe(addBtn);
     }
     return () => ro.disconnect();
-  }, [updateTabStripLayout]);
+  }, [updateTabStripCompression]);
 
-  // The hold on the tab widths ends once the strip is out of sight, and when
-  // a tab opens: the tabs fit the strip again, the new one included.
-  const tabCountRef = useRef(tabs.length);
-  useLayoutEffect(() => {
-    if (!show || tabs.length > tabCountRef.current) {
-      setHeldTabWidthPx(null);
-    }
-    tabCountRef.current = tabs.length;
-  }, [show, tabs.length]);
-
-  // Keeps the selected tab in view when the tabs scroll, a new one included.
-  // Not the tab shown after a close with the mouse, while the widths are held:
-  // scrolling would move the tabs under the pointer, so it comes into view
-  // after. Any tab chosen meanwhile comes into view at once.
-  useLayoutEffect(() => {
-    const area = tabScrollAreaRef.current;
-    const selectedTabId = selectedTab?.tabId;
-    if (!area || !selectedTabId) return;
-    if (
-      heldTabWidthPx !== null &&
-      selectedTabId === heldShownTabIdRef.current
-    ) {
-      return;
-    }
-    heldShownTabIdRef.current = null;
-    const tabElement = Array.from(
-      area.querySelectorAll<HTMLElement>('[data-tab-id]')
-    ).find((element) => element.dataset.tabId === selectedTabId);
-    if (!tabElement) return;
-    const nextScrollLeft = scrollLeftToShow({
-      endPx: tabElement.offsetLeft + tabElement.offsetWidth,
-      scrollLeft: area.scrollLeft,
-      startPx: tabElement.offsetLeft,
-      viewPx: area.clientWidth,
-    });
-    if (nextScrollLeft !== area.scrollLeft) {
-      area.scrollLeft = nextScrollLeft;
-    }
-  }, [
-    heldTabWidthPx,
-    pinnedTabs.length,
-    selectedTab?.tabId,
-    show,
-    shownTabWidthPx,
-    unpinnedTabs.length,
-  ]);
-
-  // A mouse wheel over the strip moves the scrolling tabs sideways. The
-  // listener is not passive, so the page underneath doesn't scroll too.
   useEffect(() => {
-    const scroller = tabScrollerRef.current;
-    if (!scroller) return;
-    const handleWheel = (event: WheelEvent) => {
-      const area = tabScrollAreaRef.current;
-      if (!area || event.ctrlKey) return;
-      const maxScrollLeft = area.scrollWidth - area.clientWidth;
-      if (maxScrollLeft <= 0) return;
-      // A sideways swipe over the tabs already scrolls them.
-      const sideways = Math.abs(event.deltaX) > Math.abs(event.deltaY);
-      if (sideways && area.contains(event.target as Node)) return;
-      event.preventDefault();
-      const nextScrollLeft = Math.min(
-        maxScrollLeft,
-        Math.max(0, area.scrollLeft + wheelScrollPx(event, area.clientWidth))
-      );
-      if (nextScrollLeft !== area.scrollLeft) {
-        area.scrollLeft = nextScrollLeft;
-      }
+    const trackPointer = (event: PointerEvent) => {
+      latestPointerPositionRef.current = {
+        x: event.clientX,
+        y: event.clientY,
+      };
     };
-    scroller.addEventListener('wheel', handleWheel, { passive: false });
-    return () => scroller.removeEventListener('wheel', handleWheel);
+
+    window.addEventListener('pointermove', trackPointer, { passive: true });
+
+    return () => {
+      window.removeEventListener('pointermove', trackPointer);
+    };
   }, []);
 
-  // A new launcher tab fades in where the + is.
-  const animateTabEntry = useCallback((tabId: string) => {
-    if (tabEntryCleanupTimeoutRef.current !== null) {
-      window.clearTimeout(tabEntryCleanupTimeoutRef.current);
-    }
-    setEnteringTabIds([tabId]);
-    tabEntryCleanupTimeoutRef.current = window.setTimeout(() => {
-      tabEntryCleanupTimeoutRef.current = null;
-      setEnteringTabIds([]);
-    }, 220);
-  }, []);
+  useEffect(() => {
+    if (!isAddTabWaitingForPointerMove) return;
+
+    const handlePointerMove = (event: PointerEvent) => {
+      const origin = addTabPointerOriginRef.current;
+      if (origin) {
+        const dx = Math.abs(event.clientX - origin.x);
+        const dy = Math.abs(event.clientY - origin.y);
+        if (dx < 6 && dy < 6) {
+          return;
+        }
+      }
+      setIsAddTabFocused(false);
+      setIsAddTabWaitingForPointerMove(false);
+      addTabPointerOriginRef.current = null;
+    };
+
+    window.addEventListener('pointermove', handlePointerMove, {
+      passive: true,
+    });
+
+    return () => {
+      window.removeEventListener('pointermove', handlePointerMove);
+    };
+  }, [isAddTabWaitingForPointerMove]);
+
+  const scheduleVisualTabActivation = useCallback(
+    (tabId: string) => {
+      if (tabActivationTimeoutRef.current !== null) {
+        window.clearTimeout(tabActivationTimeoutRef.current);
+      }
+      if (tabEntryCleanupTimeoutRef.current !== null) {
+        window.clearTimeout(tabEntryCleanupTimeoutRef.current);
+      }
+
+      setPendingVisualTabActivationId(tabId);
+      setDelayedVisualActiveTabId(null);
+      setEnteringTabIds((prev) =>
+        prev.includes(tabId) ? prev : [...prev, tabId]
+      );
+      addTabPointerOriginRef.current = latestPointerPositionRef.current;
+      setIsAddTabWaitingForPointerMove(true);
+
+      tabActivationTimeoutRef.current = window.setTimeout(() => {
+        setDelayedVisualActiveTabId(tabId);
+        setPendingVisualTabActivationId(null);
+      }, 85);
+
+      tabEntryCleanupTimeoutRef.current = window.setTimeout(() => {
+        setEnteringTabIds((prev) => prev.filter((id) => id !== tabId));
+        setDelayedVisualActiveTabId((prev) => (prev === tabId ? null : prev));
+      }, 220);
+    },
+    [setIsAddTabFocused]
+  );
 
   const getCategories = useCallback(async () => {
     try {
@@ -903,7 +579,7 @@ export const AppsDesktop = ({
       apps = responseData;
       websites = responseDataWebsites;
       const combine = [...apps, ...websites];
-      const nextAvailableQapps = namesOwnResources(combine);
+      const nextAvailableQapps = combine?.filter((res) => !res?.identifier);
       availableQappsCountRef.current = nextAvailableQapps.length;
       setAvailableQapps(nextAvailableQapps);
     } catch (error) {
@@ -948,70 +624,50 @@ export const AppsDesktop = ({
     };
   }, [getQapps]);
 
-  const updateLauncherTab = useCallback(
-    (tabId: string, change: (state: LauncherTabState) => LauncherTabState) => {
-      setLauncherTabStates((prev) => {
-        const current = prev[tabId] ?? newLauncherTabState();
-        const next = change(current);
-        return next === prev[tabId] ? prev : { ...prev, [tabId]: next };
-      });
-    },
-    []
-  );
+  const selectedAppInfoFunc = (e) => {
+    const data = e.detail?.data;
+    setSelectedAppInfo(data);
+    setMode('appInfo');
+  };
 
-  // A closed launcher tab, or one an app took the place of, leaves its page.
   useEffect(() => {
-    setLauncherTabStates((prev) => keepOpenLauncherStates(prev, tabs));
-  }, [tabs]);
-
-  // A category, and an app's details opened from one, open in the launcher
-  // tab on screen: only that one can be clicked. (What opens in a tab says
-  // where it came from: addTabFunc. An app's page itself: showAppPage.)
-  useEffect(() => {
-    const showInLauncherTab = (
-      change: (state: LauncherTabState) => LauncherTabState
-    ) => {
-      const tab = selectedTabRef.current;
-      if (isLauncherTab(tab)) updateLauncherTab(tab.tabId, change);
-    };
-    const onAppInfoFromCategory = (e) =>
-      showInLauncherTab((state) => showAppInfo(state, e.detail?.data, true));
-    const onCategory = (e) =>
-      showInLauncherTab((state) => showCategory(state, e.detail?.data));
-
-    subscribeToEvent('selectedAppInfoCategory', onAppInfoFromCategory);
-    subscribeToEvent('selectedCategory', onCategory);
+    subscribeToEvent('selectedAppInfo', selectedAppInfoFunc);
 
     return () => {
-      unsubscribeFromEvent('selectedAppInfoCategory', onAppInfoFromCategory);
-      unsubscribeFromEvent('selectedCategory', onCategory);
+      unsubscribeFromEvent('selectedAppInfo', selectedAppInfoFunc);
     };
-  }, [updateLauncherTab]);
+  }, []);
 
-  // A launcher tab whose publish form holds input that is not published yet
-  // is locked: it asks before it closes, as a Q-App's locked tab does. The
-  // ids are also kept here as they are told, for an app that arrives after
-  // the click that opened it (a private app is decrypted first): it does not
-  // take the place of such a tab.
-  const unsavedLauncherTabIdsRef = useRef(new Set<string>());
-  const setLauncherTabUnsaved = useCallback(
-    (tabId: string, hasUnsavedInput: boolean) => {
-      if (hasUnsavedInput) unsavedLauncherTabIdsRef.current.add(tabId);
-      else unsavedLauncherTabIdsRef.current.delete(tabId);
-      setTabs((prev) => {
-        const index = prev.findIndex((tab) => tab?.tabId === tabId);
-        const tab = prev[index];
-        if (!isLauncherTab(tab) || !!tab.lock === hasUnsavedInput) {
-          return prev;
-        }
-        const { lock: _lock, ...unlocked } = tab;
-        const next = [...prev];
-        next[index] = hasUnsavedInput ? { ...unlocked, lock: true } : unlocked;
-        return next;
-      });
-    },
-    []
-  );
+  const selectedAppInfoCategoryFunc = (e) => {
+    const data = e.detail?.data;
+    setSelectedAppInfo(data);
+    setMode('appInfo-from-category');
+  };
+
+  useEffect(() => {
+    subscribeToEvent('selectedAppInfoCategory', selectedAppInfoCategoryFunc);
+
+    return () => {
+      unsubscribeFromEvent(
+        'selectedAppInfoCategory',
+        selectedAppInfoCategoryFunc
+      );
+    };
+  }, []);
+
+  const selectedCategoryFunc = (e) => {
+    const data = e.detail?.data;
+    setSelectedCategory(data);
+    setMode('category');
+  };
+
+  useEffect(() => {
+    subscribeToEvent('selectedCategory', selectedCategoryFunc);
+
+    return () => {
+      unsubscribeFromEvent('selectedCategory', selectedCategoryFunc);
+    };
+  }, []);
 
   const navigateBackFunc = useCallback(() => {
     if (desktopViewMode === 'dev') {
@@ -1026,6 +682,7 @@ export const AppsDesktop = ({
       ) {
         if (devMode === 'category') {
           setDevMode('library');
+          setSelectedCategory(null);
         } else if (devMode === 'appInfo-from-category') {
           setDevMode('category');
         } else if (devMode === 'appInfo') {
@@ -1045,9 +702,38 @@ export const AppsDesktop = ({
       return;
     }
 
-    // A launcher tab goes back among its own pages.
-    if (isLauncherTab(selectedTab)) {
-      updateLauncherTab(selectedTab.tabId, launcherPageBack);
+    if (
+      [
+        'category',
+        'appInfo-from-category',
+        'appInfo',
+        'library',
+        'publish',
+        'publish-app',
+        'publish-website',
+      ].includes(mode)
+    ) {
+      if (mode === 'category') {
+        setMode('library');
+        setSelectedCategory(null);
+      } else if (mode === 'appInfo-from-category') {
+        setMode('category');
+      } else if (mode === 'appInfo') {
+        setMode('library');
+      } else if (mode === 'library') {
+        if (isNewTabWindow) {
+          setMode('viewer');
+        } else {
+          setMode('home');
+        }
+      } else if (
+        mode === 'publish' ||
+        mode === 'publish-app' ||
+        mode === 'publish-website'
+      ) {
+        setPublishEditTarget(null);
+        setMode('library');
+      }
     } else if (selectedTab?.tabId) {
       executeEvent(`navigateBackApp-${selectedTab.tabId}`, {});
     }
@@ -1055,9 +741,11 @@ export const AppsDesktop = ({
     desktopViewMode,
     devMode,
     isNewTabWindow,
-    selectedTab,
+    mode,
+    selectedTab?.tabId,
     setDevMode,
-    updateLauncherTab,
+    setMode,
+    setPublishEditTarget,
   ]);
 
   useEffect(() => {
@@ -1076,225 +764,45 @@ export const AppsDesktop = ({
     };
   }, [navigateBackFunc]);
 
-  const setAppsSubPageCanGoBack = useSetAtom(appsSubPageCanGoBackAtom);
-
-  useEffect(() => {
-    // In Apps mode the launcher's pages are in launcher tabs.
-    const isSubPage =
-      desktopViewMode === 'apps'
-        ? isLauncherTab(selectedTab) &&
-          canGoBackInLauncher(launcherTabStates[selectedTab.tabId])
-        : desktopViewMode === 'dev' &&
-          !selectedTab &&
-          (isLauncherSubPage(devMode) || devMode === 'library');
-    setAppsSubPageCanGoBack(isSubPage);
-  }, [
-    desktopViewMode,
-    devMode,
-    launcherTabStates,
-    selectedTab,
-    setAppsSubPageCanGoBack,
-  ]);
-
-  useEffect(() => {
-    return () => setAppsSubPageCanGoBack(false);
-  }, [setAppsSubPageCanGoBack]);
-
-  /** Shows a tab that is already in the strip, where it is. */
-  const showTabInPlace = (tab) => {
-    setEnteringTabIds((prev) => prev.filter((id) => id !== tab.tabId));
-    setSelectedTab(tab);
-    setMode('viewer');
-    setDesktopViewMode('apps');
-    setIsNewTabWindow(false);
-  };
-
-  const noteTabLimit = () => {
-    setInfoSnack({
-      message: t('core:app_tab.limit_reached', {
-        postProcess: 'capitalizeFirstChar',
-      }),
-      type: 'warning',
-    });
-    setOpenSnack(true);
-  };
-
-  /**
-   * `tabs` with `newTab` after the tab `afterTabId`, else before the tab
-   * `beforeTabId`, else at the end.
-   */
-  const withTabAfter = (
-    prev,
-    newTab,
-    afterTabId?: string,
-    beforeTabId?: string
-  ) => {
-    const sourceIndex = afterTabId
-      ? prev.findIndex((tab) => tab?.tabId === afterTabId)
-      : -1;
-    const nextIndex =
-      sourceIndex === -1 && beforeTabId
-        ? prev.findIndex((tab) => tab?.tabId === beforeTabId)
-        : -1;
-    if (sourceIndex === -1 && nextIndex === -1) return [...prev, newTab];
-    const nextTabs = [...prev];
-    nextTabs.splice(
-      sourceIndex === -1 ? nextIndex : sourceIndex + 1,
-      0,
-      newTab
-    );
-    return pinnedFirst(nextTabs);
-  };
-
-  /**
-   * What the strip's + does: a new launcher tab, with `query` searched. False
-   * at the tab limit, where only the note shows.
-   */
-  const openNewLauncherTab = ({
-    afterTabId,
-    beforeTabId,
-    query = '',
-    state,
-  }: {
-    afterTabId?: string;
-    beforeTabId?: string;
-    query?: string;
-    /** Its first page, when it is not the launcher with `query`. */
-    state?: LauncherTabState;
-  } = {}): boolean => {
-    if (tabs.length >= MAX_OPEN_APP_TABS) {
-      noteTabLimit();
-      return false;
-    }
-    const newTab = newLauncherTab(uid.rnd());
-    setTabs((prev) => withTabAfter(prev, newTab, afterTabId, beforeTabId));
-    setLauncherTabStates((prev) => ({
-      ...prev,
-      [newTab.tabId]: state ?? newLauncherTabState(query),
-    }));
-    setSelectedTab(newTab);
-    setMode('viewer');
-    setDesktopViewMode('apps');
-    setIsNewTabWindow(false);
-    animateTabEntry(newTab.tabId);
-    return true;
-  };
-
-  /**
-   * The launcher, from an Apps button or a library search: the launcher tab
-   * on screen, else the one viewed last, else a new one. A search (`query`,
-   * '' included) starts it over with the search, but never over a publish
-   * form holding unsaved input: the search gets a new launcher tab instead.
-   */
-  const showLauncherTab = (query?: string) => {
-    const target = launcherTabToShow(
-      tabs,
-      selectedTab?.tabId,
-      recentTabIdsRef.current
-    );
-    const isSearch = typeof query === 'string';
-    if (!target || (isSearch && target.lock)) {
-      // At the tab limit the tab viewed last shows, under the note, rather
-      // than an empty page.
-      if (!openNewLauncherTab({ query })) setMode('viewer');
-      return;
-    }
-    if (isSearch) {
-      updateLauncherTab(target.tabId, (state) => restartLauncher(state, query));
-    }
-    showTabInPlace(target);
-  };
-
-  /**
-   * An app's or website's page. A link in a page's text names the launcher
-   * tab it is in (`fromLauncherTabId`), and the new page takes that page's
-   * place. Anything else takes a launcher tab only from its launcher page:
-   * the library's cards, from the launcher tab on screen, and a page link
-   * from elsewhere (as from chat), which goes to the launcher tab viewed
-   * last. An app's page, a category or a publish form another launcher tab
-   * holds is left as it is, and the page gets a new launcher tab instead.
-   */
-  const showAppPage = (data) => {
-    if (!data) return;
-    const { fromLauncherTabId, ...app } = data;
-    const launcherTabs = tabs.filter(isLauncherTab);
-    const fromTab = fromLauncherTabId
-      ? launcherTabs.find((tab) => tab.tabId === fromLauncherTabId)
-      : null;
-    const target =
-      fromTab ??
-      launcherTabToShow(
-        launcherTabs.filter(
-          (tab) =>
-            (launcherTabStates[tab.tabId] ?? INITIAL_LAUNCHER_TAB_STATE)
-              .page === 'launcher'
-        ),
-        selectedTab?.tabId,
-        recentTabIdsRef.current
-      );
-    if (!target || target.lock) {
-      const state = showAppInfo(newLauncherTabState(), app);
-      // At the tab limit the tab viewed last shows, under the note.
-      if (!openNewLauncherTab({ state })) setMode('viewer');
-      return;
-    }
-    updateLauncherTab(target.tabId, (state) => showAppInfo(state, app));
-    showTabInPlace(target);
-  };
-
   const addTabFunc = (e) => {
-    const { fromLauncherTabId, ...data } = e.detail?.data ?? {};
-    // A launcher tab reopened (Ctrl+Shift+T) is a new one: nothing it held
-    // was kept.
-    if (isLauncherTab(data)) {
-      openNewLauncherTab({
-        afterTabId: data.afterTabId,
-        beforeTabId: data.beforeTabId,
-      });
-      return;
-    }
+    const data = e.detail?.data;
     if (data?.internal) {
       const existingInternalTab = tabs.find(
         (tab) => tab?.internal === data.internal
       );
       if (existingInternalTab) {
-        showTabInPlace(existingInternalTab);
-        return;
-      }
-    }
-    // A private app opened from elsewhere (its list, a pinned app) takes the
-    // place of its restored tab, and keeps that tab's marks.
-    if (data?.isPrivate && !isPrivateTabToReopen(data)) {
-      const waiting = tabs.filter(
-        (tab) =>
-          isPrivateTabToReopen(tab) &&
-          isSamePrivateApp(tab.privateAppProperties, data.privateAppProperties)
-      );
-      const restored =
-        waiting.find((tab) => reopenRequestsRef.current.has(tab.tabId)) ??
-        waiting[0];
-      if (restored) {
-        const reopened = {
-          ...tabFlags(restored),
-          ...data,
-          tabId: restored.tabId,
-        };
-        setTabs((prev) =>
-          prev.map((tab) => (tab?.tabId === restored.tabId ? reopened : tab))
+        setPendingVisualTabActivationId(null);
+        setDelayedVisualActiveTabId(null);
+        setEnteringTabIds((prev) =>
+          prev.filter((id) => id !== existingInternalTab.tabId)
         );
-        showTabInPlace(reopened);
+        setIsAddTabFocused(false);
+        setIsAddTabWaitingForPointerMove(false);
+        addTabPointerOriginRef.current = null;
+        setSelectedTab(existingInternalTab);
+        setMode('viewer');
+        setDesktopViewMode('apps');
+        setIsNewTabWindow(false);
         return;
       }
     }
+    if (tabs.length >= MAX_OPEN_APP_TABS) {
+      setInfoSnack({
+        message: 'Maximum number of tabs reached. Close one to open another.',
+        type: 'warning',
+      });
+      setOpenSnack(true);
+      return;
+    }
+
     if (data?.navigateIfAlreadyOpen) {
       const { navigateIfAlreadyOpen, path, ...tabIdentity } = data;
-      // The same resource only: without an identifier, the name's default
-      // resource, not a tab of another resource of it.
       const existingTab = tabs.find(
         (tab) =>
           tab.service === tabIdentity.service &&
           tab.name?.toLowerCase() === tabIdentity.name?.toLowerCase() &&
-          isSameResourceIdentifier(tab.identifier, tabIdentity.identifier)
+          (tabIdentity.identifier == null ||
+            tab.identifier === tabIdentity.identifier)
       );
 
       if (existingTab) {
@@ -1305,7 +813,7 @@ export const AppsDesktop = ({
           setIsNewTabWindow(false);
         });
 
-        sendLater(() => {
+        setTimeout(() => {
           executeEvent(`navigateToPath-${existingTab.tabId}`, {
             path: path || '',
           });
@@ -1314,47 +822,43 @@ export const AppsDesktop = ({
         return;
       }
     }
-
-    // Only the tab menu pins a tab: a tab opened any other way starts
-    // unpinned, a duplicate of a pinned tab too. `beforeTabId` only places a
-    // reopened tab (Ctrl+Shift+T): the tab doesn't keep it.
-    const { pinned: _pinned, beforeTabId, ...tabData } = data;
-
-    // Opened from inside a launcher tab: the app takes that tab's place, as
-    // a page opened from a browser's new tab does, unless the tab's publish
-    // form holds unsaved input by now. Opened any other way, it gets a tab
-    // of its own.
-    const launcherTab =
-      fromLauncherTabId &&
-      !unsavedLauncherTabIdsRef.current.has(fromLauncherTabId)
-        ? tabs.find(
-            (tab) => tab?.tabId === fromLauncherTabId && isLauncherTab(tab)
-          )
-        : null;
-    if (launcherTab) {
-      const appTab = { ...tabData, tabId: launcherTab.tabId };
-      setTabs((prev) =>
-        prev.map((tab) => (tab?.tabId === appTab.tabId ? appTab : tab))
-      );
-      showTabInPlace(appTab);
-      return;
-    }
-
-    // Only a new tab needs a free slot: an open one is reused above.
-    if (tabs.length >= MAX_OPEN_APP_TABS) {
-      noteTabLimit();
-      return;
-    }
-
     const newTab = {
-      ...tabData,
+      ...data,
       tabId: uid.rnd(),
     };
-    setTabs((prev) => withTabAfter(prev, newTab, data.afterTabId, beforeTabId));
+    const shouldUseSmoothHandoff = isAddTabFocused;
+    if (!shouldUseSmoothHandoff) {
+      setIsAddTabFocused(false);
+      setIsAddTabWaitingForPointerMove(false);
+      addTabPointerOriginRef.current = null;
+    }
+    setTabs((prev) => {
+      const afterTabId = data?.afterTabId;
+      if (!afterTabId) {
+        return [...prev, newTab];
+      }
+
+      const sourceIndex = prev.findIndex((tab) => tab?.tabId === afterTabId);
+      if (sourceIndex === -1) {
+        return [...prev, newTab];
+      }
+
+      const nextTabs = [...prev];
+      nextTabs.splice(sourceIndex + 1, 0, newTab);
+      return nextTabs;
+    });
     setSelectedTab(newTab);
     setMode('viewer');
     setDesktopViewMode('apps');
     setIsNewTabWindow(false);
+    if (shouldUseSmoothHandoff) {
+      scheduleVisualTabActivation(newTab.tabId);
+    } else {
+      setPendingVisualTabActivationId(null);
+      setDelayedVisualActiveTabId(null);
+      setEnteringTabIds((prev) => prev.filter((id) => id !== newTab.tabId));
+      setIsAddTabFocused(false);
+    }
   };
 
   useEffect(() => {
@@ -1368,7 +872,11 @@ export const AppsDesktop = ({
   const addDevTabFunc = (e) => {
     const data = e.detail?.data;
     if (tabs.length >= MAX_OPEN_APP_TABS) {
-      noteTabLimit();
+      setInfoSnack({
+        message: 'Maximum number of tabs reached. Close one to open another.',
+        type: 'warning',
+      });
+      setOpenSnack(true);
       return;
     }
     const newTab = {
@@ -1441,10 +949,13 @@ export const AppsDesktop = ({
     const data = e.detail?.data;
     const isDev = e.detail?.isDevMode;
 
+    setPendingVisualTabActivationId(null);
+    setDelayedVisualActiveTabId(null);
     setEnteringTabIds((prev) => prev.filter((id) => id !== data?.tabId));
+    setIsAddTabFocused(false);
+    setIsAddTabWaitingForPointerMove(false);
+    addTabPointerOriginRef.current = null;
     setSelectedTab(data);
-    // Choosing it again retries a private app that could not be reopened.
-    reopenPrivateTab(data);
     if (isDev) {
       setDesktopViewMode('dev');
       setDevMode('viewer');
@@ -1454,7 +965,7 @@ export const AppsDesktop = ({
     }
     tabsTokenRef.current += 1;
     const tabsToken = tabsTokenRef.current;
-    sendLater(() => {
+    setTimeout(() => {
       executeEvent('setTabsToNav', {
         data: {
           tabs: tabs,
@@ -1517,81 +1028,38 @@ export const AppsDesktop = ({
     };
   }, []);
 
-  /**
-   * Every way of closing tabs ends here: a tab's ×, a middle click, Ctrl+W,
-   * Dev Mode's tabs and the tab menu's Close other tabs, Close tabs to the
-   * right and Close all tabs.
-   */
-  const closeTabs = (
-    tabIds: readonly string[],
-    {
-      confirmed = false,
-      direct = false,
-      holdWidths = false,
-      showTabId,
-    }: CloseTabsOptions = {}
-  ) => {
-    const named = tabs.filter(
-      (tab) => tab?.tabId && tabIds.includes(tab.tabId)
-    );
-    if (!named.length) return;
+  const performTabRemoval = (tabId) => {
+    // Clear session permissions for this tab
+    clearSessionPermissionsByTabId(tabId);
 
-    // A locked tab closed on its own asks first, and closes once confirmed.
-    const locked = direct && !confirmed && named.find((tab) => !!tab.lock);
-    if (locked) {
-      setPendingTabToRemove(locked);
-      setShowCloseTabDialog(true);
-      return;
-    }
-
-    // Closed along with others, pinned and locked tabs stay open.
-    const kept = direct ? [] : named.filter(staysOpenWithOthers);
-    if (kept.length > 0) {
-      setInfoSnack({
-        type: 'info',
-        message: t(keptOpenNoteKey(kept), {
-          postProcess: 'capitalizeFirstChar',
-        }),
-      });
-      setOpenSnack(true);
-    }
-    const closingIds = new Set(
-      named.filter((tab) => !kept.includes(tab)).map((tab) => tab.tabId)
-    );
-    if (closingIds.size === 0) return;
-
-    closingIds.forEach((tabId) => {
-      clearSessionPermissionsByTabId(tabId);
-      forgetTabActivity(tabId);
-    });
     recentTabIdsRef.current = recentTabIdsRef.current.filter(
-      (id) => !closingIds.has(id)
-    );
-    setEnteringTabIds((prev) => prev.filter((id) => !closingIds.has(id)));
-    const remainingTabs = tabs.filter((tab) => !closingIds.has(tab?.tabId));
-    setHeldTabWidthPx(
-      holdWidths && remainingTabs.length > 0 ? shownTabWidthPx : null
+      (id) => id !== tabId
     );
 
-    if (remainingTabs.length === 0) {
+    const wasClosingActive = selectedTab?.tabId === tabId;
+    const copyTabs = [...tabs].filter((tab) => tab?.tabId !== tabId);
+    const remainingIds = new Set(copyTabs.map((t) => t.tabId));
+
+    setEnteringTabIds((prev) => prev.filter((id) => id !== tabId));
+    setPendingVisualTabActivationId((prev) => (prev === tabId ? null : prev));
+    setDelayedVisualActiveTabId((prev) => (prev === tabId ? null : prev));
+    setIsAddTabWaitingForPointerMove(false);
+    addTabPointerOriginRef.current = null;
+    if (copyTabs?.length === 0) {
       recentTabIdsRef.current = [];
-      setTabs([]);
+      setTabs(copyTabs);
       setSelectedTab(null);
-      setIsNewTabWindow(false);
       tabsTokenRef.current += 1;
       const tabsToken = tabsTokenRef.current;
       executeEvent('setTabsToNav', {
         data: {
-          tabs: [],
+          tabs: copyTabs,
           selectedTab: null,
-          isNewTabWindow: false,
           tabsToken,
         },
       });
       executeEvent('forceNavClear', { data: { tabsToken } });
       executeEvent('clearNavInput', {});
-      setMode('home');
-      setDevMode('home');
       returnFromAppsMode();
       window.setTimeout(() => {
         setMode('home');
@@ -1600,20 +1068,25 @@ export const AppsDesktop = ({
       return;
     }
 
-    setTabs(remainingTabs);
-    // When the tab on screen closed, the next one shows in its place.
-    let shownTab = selectedTab;
-    if (selectedTab?.tabId && closingIds.has(selectedTab.tabId)) {
-      shownTab =
-        remainingTabs.find((tab) => tab.tabId === showTabId) ??
-        tabToShowAfterClose(
-          tabs,
-          remainingTabs,
-          selectedTab.tabId,
-          recentTabIdsRef.current
-        );
-      setSelectedTab(shownTab);
-      if (isLocalDevTab(shownTab)) {
+    let nextTab = null;
+    if (
+      !wasClosingActive &&
+      selectedTab?.tabId &&
+      remainingIds.has(selectedTab.tabId)
+    ) {
+      nextTab = selectedTab;
+    } else if (wasClosingActive) {
+      nextTab =
+        pickNextTabFromMru(copyTabs, recentTabIdsRef.current) ||
+        positionalTabAfterClose(copyTabs, tabId, tabs);
+    } else {
+      nextTab = copyTabs[0] ?? null;
+    }
+
+    setTabs(copyTabs);
+    setSelectedTab(nextTab);
+    if (wasClosingActive && nextTab) {
+      if (isLocalDevTab(nextTab)) {
         setDesktopViewMode('dev');
         setDevMode('viewer');
       } else {
@@ -1621,27 +1094,37 @@ export const AppsDesktop = ({
         setMode('viewer');
       }
     }
-    heldShownTabIdRef.current = holdWidths ? (shownTab?.tabId ?? null) : null;
     tabsTokenRef.current += 1;
-    executeEvent('setTabsToNav', {
-      data: {
-        tabs: remainingTabs,
-        selectedTab: shownTab,
-        isNewTabWindow,
-        tabsToken: tabsTokenRef.current,
-      },
-    });
+    const tabsToken = tabsTokenRef.current;
+    setTimeout(() => {
+      executeEvent('setTabsToNav', {
+        data: {
+          tabs: copyTabs,
+          selectedTab: nextTab,
+          tabsToken,
+        },
+      });
+    }, 400);
   };
 
-  // Ctrl+W and Dev Mode's tabs close a tab on its own, as its × does.
   const removeTabFunc = (e) => {
-    const tabId = e.detail?.data?.tabId;
-    if (tabId) closeTabs([tabId], { direct: true });
+    const data = e.detail?.data;
+    const tabToRemove = tabs.find((tab) => tab?.tabId === data?.tabId);
+
+    // Check if the tab has a lock
+    if (tabToRemove?.lock) {
+      setPendingTabToRemove(tabToRemove);
+      setShowCloseTabDialog(true);
+      return;
+    }
+
+    // Proceed with removal if no lock
+    performTabRemoval(data?.tabId);
   };
 
   const handleCloseTabDialogConfirm = () => {
     if (pendingTabToRemove) {
-      closeTabs([pendingTabToRemove.tabId], { confirmed: true, direct: true });
+      performTabRemoval(pendingTabToRemove.tabId);
     }
     setShowCloseTabDialog(false);
     setPendingTabToRemove(null);
@@ -1652,72 +1135,36 @@ export const AppsDesktop = ({
     setPendingTabToRemove(null);
   };
 
-  // Closing goes by this render's tabs and selection. Selecting a tab
-  // changes only the selection, so a listener subscribed with the tab list
-  // would still see the tab that was on screen when the list last changed.
-  const removeTabFuncRef = useRef(removeTabFunc);
-  removeTabFuncRef.current = removeTabFunc;
-
   useEffect(() => {
-    const onRemoveTab = (e) => removeTabFuncRef.current(e);
-    subscribeToEvent('removeTab', onRemoveTab);
-    subscribeToEvent('removeTabDevMode', onRemoveTab);
+    subscribeToEvent('removeTab', removeTabFunc);
 
     return () => {
-      unsubscribeFromEvent('removeTab', onRemoveTab);
-      unsubscribeFromEvent('removeTabDevMode', onRemoveTab);
+      unsubscribeFromEvent('removeTab', removeTabFunc);
     };
-  }, []);
+  }, [tabs]);
 
-  // The launcher's events go by this render's tabs and selection, as closing
-  // does: `newTabWindow` (the + and Ctrl+T) opens a new launcher tab, the Apps
-  // buttons' `showLauncherTab` and a library search go to the one there is,
-  // and an app's page (`selectedAppInfo`) shows in one.
-  const launcherEventsRef = useRef({
-    openNewLauncherTab,
-    showAppPage,
-    showLauncherTab,
-  });
-  launcherEventsRef.current = {
-    openNewLauncherTab,
-    showAppPage,
-    showLauncherTab,
+  useEffect(() => {
+    subscribeToEvent('removeTabDevMode', removeTabFunc);
+
+    return () => {
+      unsubscribeFromEvent('removeTabDevMode', removeTabFunc);
+    };
+  }, [tabs]);
+
+  const setNewTabWindowFunc = (e) => {
+    setIsNewTabWindow(true);
+    setIsAddTabFocused(true);
+    setSelectedTab(null);
+    setDesktopViewMode('apps');
   };
 
   useEffect(() => {
-    const onNewTab = () => launcherEventsRef.current.openNewLauncherTab();
-    const onShowLauncher = () => launcherEventsRef.current.showLauncherTab();
-    const onLibrarySearch = (e) =>
-      launcherEventsRef.current.showLauncherTab(e.detail?.data?.query || '');
-    const onAppInfo = (e) =>
-      launcherEventsRef.current.showAppPage(e.detail?.data);
-
-    subscribeToEvent('newTabWindow', onNewTab);
-    subscribeToEvent('showLauncherTab', onShowLauncher);
-    subscribeToEvent('openAppsLibrarySearch', onLibrarySearch);
-    subscribeToEvent('selectedAppInfo', onAppInfo);
+    subscribeToEvent('newTabWindow', setNewTabWindowFunc);
 
     return () => {
-      unsubscribeFromEvent('newTabWindow', onNewTab);
-      unsubscribeFromEvent('showLauncherTab', onShowLauncher);
-      unsubscribeFromEvent('openAppsLibrarySearch', onLibrarySearch);
-      unsubscribeFromEvent('selectedAppInfo', onAppInfo);
+      unsubscribeFromEvent('newTabWindow', setNewTabWindowFunc);
     };
-  }, []);
-
-  // Apps mode never opens on an empty page. Entered with no tab on screen
-  // (the top bar's Apps button on Home, say, with no tab open or only the
-  // restored ones), it shows the launcher, as the Apps buttons do: the
-  // launcher tab there is, or a new one. Closing the last tab goes Home.
-  const wasInAppsModeRef = useRef(desktopViewMode === 'apps');
-  useLayoutEffect(() => {
-    const inAppsMode = desktopViewMode === 'apps';
-    const entered = inAppsMode && !wasInAppsModeRef.current;
-    wasInAppsModeRef.current = inAppsMode;
-    if (entered && !selectedTabRef.current && !isNewTabWindow) {
-      launcherEventsRef.current.showLauncherTab();
-    }
-  }, [desktopViewMode, isNewTabWindow]);
+  }, [tabs]);
 
   const devModeNewTabWindowFunc = () => {
     setIsNewTabWindow(true);
@@ -1733,6 +1180,30 @@ export const AppsDesktop = ({
       unsubscribeFromEvent('devModeNewTabWindow', devModeNewTabWindowFunc);
     };
   }, []);
+
+  const openAppsLibrarySearchFunc = useCallback(
+    (e) => {
+      const query = e.detail?.data?.query || '';
+      setDesktopViewMode('apps');
+      setIsAddTabFocused(true);
+      setSelectedTab(null);
+      setIsNewTabWindow(false);
+      setLibrarySearchRequest({
+        nonce: Date.now(),
+        query,
+      });
+      setMode('library');
+    },
+    [setDesktopViewMode, setMode]
+  );
+
+  useEffect(() => {
+    subscribeToEvent('openAppsLibrarySearch', openAppsLibrarySearchFunc);
+
+    return () => {
+      unsubscribeFromEvent('openAppsLibrarySearch', openAppsLibrarySearchFunc);
+    };
+  }, [openAppsLibrarySearchFunc]);
 
   useEffect(() => {
     const handleSidebarOverlayVisibility = (e: CustomEvent) => {
@@ -1756,25 +1227,21 @@ export const AppsDesktop = ({
 
   const appsContentHeight = `calc(100vh - ${appChromeOffsetPx} - ${APPS_HORIZONTAL_TAB_HEIGHT_PX}px)`;
 
-  const refreshLibrary = useCallback(async () => {
-    await getQapps();
-    refreshRatings();
-  }, [getQapps, refreshRatings]);
-
-  // The strip's + and Ctrl+T.
-  const openNewTab = useCallback(
-    () => launcherEventsRef.current.openNewLauncherTab(),
-    []
-  );
-
-  useTabShortcuts({
-    isNewTabWindow,
-    maxTabs: MAX_OPEN_APP_TABS,
-    openNewTab,
-    selectedTab,
-    show,
-    tabs,
-  });
+  const openDashboardFromTabs = useCallback(() => {
+    setIsAddTabFocused(true);
+    setIsAddTabWaitingForPointerMove(false);
+    addTabPointerOriginRef.current = null;
+    setPendingVisualTabActivationId(null);
+    setDelayedVisualActiveTabId(null);
+    setSelectedTab(null);
+    setLibrarySearchRequest({
+      nonce: Date.now(),
+      query: '',
+    });
+    executeEvent('open-apps-mode', {});
+    setMode('home');
+    setIsNewTabWindow(false);
+  }, [setIsNewTabWindow, setMode]);
 
   const returnFromAppsMode = useCallback(() => {
     executeEvent('return-from-apps-mode', {});
@@ -1808,21 +1275,50 @@ export const AppsDesktop = ({
     [navigationController]
   );
 
-  // A launcher tab has no Pin: it is a page on the way to an app. A tab
-  // pinned or unpinned ends a hold on the widths, as a tab opening does.
-  const toggleTabPinned = useCallback((tabId: string) => {
-    setHeldTabWidthPx(null);
-    setTabs((prev) => {
-      const tab = prev.find((item) => item?.tabId === tabId);
-      return tab && !isLauncherTab(tab)
-        ? setTabPinned(prev, tabId, !isPinnedTab(tab))
-        : prev;
+  const closeAllTabs = useCallback(() => {
+    tabs.forEach((tab) => {
+      if (tab?.tabId) {
+        clearSessionPermissionsByTabId(tab.tabId);
+      }
     });
-  }, []);
+    recentTabIdsRef.current = [];
+    setTabs([]);
+    setSelectedTab(null);
+    setIsAddTabFocused(false);
+    setIsAddTabWaitingForPointerMove(false);
+    addTabPointerOriginRef.current = null;
+    setIsNewTabWindow(false);
+    executeEvent('clearNavInput', {});
+    tabsTokenRef.current += 1;
+    executeEvent('setTabsToNav', {
+      data: {
+        tabs: [],
+        selectedTab: null,
+        isNewTabWindow: false,
+        tabsToken: tabsTokenRef.current,
+      },
+    });
+    executeEvent('forceNavClear', {
+      data: { tabsToken: tabsTokenRef.current },
+    });
+    setMode('home');
+    setDevMode('home');
+    returnFromAppsMode();
+    window.setTimeout(() => {
+      setMode('home');
+      setDevMode('home');
+    }, 0);
+  }, [tabs, returnFromAppsMode, setIsNewTabWindow, setMode, setDevMode]);
 
-  // A locked tab asks before it closes, and a pinned tab closes only on its
-  // own, so Close All keeps both open (closeTabs).
-  const closeAllTabs = () => closeTabs(tabs.map((tab) => tab?.tabId));
+  useEffect(() => {
+    if (!show) {
+      setIsAddTabFocused(false);
+      setIsAddTabWaitingForPointerMove(false);
+      addTabPointerOriginRef.current = null;
+      setPendingVisualTabActivationId(null);
+      setDelayedVisualActiveTabId(null);
+    }
+  }, [show]);
 
   useEffect(() => {
     if (tabs.length === 0 && selectedTab) {
@@ -1884,7 +1380,7 @@ export const AppsDesktop = ({
     }
     tabsTokenRef.current += 1;
     const tabsToken = tabsTokenRef.current;
-    sendLater(() => {
+    window.setTimeout(() => {
       executeEvent('setTabsToNav', {
         data: {
           tabs,
@@ -1901,7 +1397,6 @@ export const AppsDesktop = ({
     desktopViewMode,
     selectedTab,
     tabs,
-    sendLater,
     setDesktopViewMode,
     setDevMode,
     setMode,
@@ -1929,9 +1424,13 @@ export const AppsDesktop = ({
     (event: DragEndEvent) => {
       const { active, over } = event;
       if (over && active.id !== over.id) {
-        setTabs((prev) =>
-          moveTabWithinGroup(prev, String(active.id), String(over.id))
-        );
+        setTabs((prev) => {
+          const oldIndex = prev.findIndex((tab) => tab?.tabId === active.id);
+          const newIndex = prev.findIndex((tab) => tab?.tabId === over.id);
+
+          if (oldIndex === -1 || newIndex === -1) return prev;
+          return arrayMove(prev, oldIndex, newIndex);
+        });
       }
       scheduleTabPointerUnlock();
     },
@@ -1941,111 +1440,6 @@ export const AppsDesktop = ({
   const handleTabDragCancel = useCallback(() => {
     scheduleTabPointerUnlock();
   }, [scheduleTabPointerUnlock]);
-
-  // A dragged tab only trades places with tabs of its own group, pinned or
-  // not.
-  const tabCollisionDetection = useCallback<CollisionDetection>(
-    (args) => {
-      const draggingPinned = pinnedTabIds.has(String(args.active.id));
-      return closestCenter({
-        ...args,
-        droppableContainers: args.droppableContainers.filter(
-          (container) =>
-            pinnedTabIds.has(String(container.id)) === draggingPinned
-        ),
-      });
-    },
-    [pinnedTabIds]
-  );
-
-  // Pin to bookmarks, in a tab's menu: for a Q-App's or website's tab, not
-  // Hub's own (a launcher tab, a local dev preview).
-  const pinnedApps = usePinnedAppsList();
-  const togglePinnedApp = useTogglePinnedApp();
-  const pinToBookmarksOf = (tab) => {
-    const app = isLocalDevTab(tab) ? null : pinnedAppOfTab(tab);
-    if (!app) return {};
-    return {
-      isPinnedToBookmarks: isPinnedApp(pinnedApps, app),
-      onTogglePinToBookmarks: () => togglePinnedApp(app),
-    };
-  };
-
-  // Close other tabs and Close tabs to the right, in a tab's menu: greyed
-  // out (undefined) when they would close nothing. The menu's tab shows if
-  // the tab on screen closes.
-  const closingOf = (tabIds: string[], menuTabId: string) =>
-    tabIds.length > 0
-      ? () => closeTabs(tabIds, { showTabId: menuTabId })
-      : undefined;
-
-  // In Dev Mode a tab's hover card shows its page's memory (tabMemory.ts).
-  const isDevModeOn = useAtomValue(enabledDevModeAtom);
-
-  // A restored tab loads the first time it is selected; a private app's
-  // waits until it is reopened. A tab put to sleep loads again when selected.
-  const isTabLoaded = (tab) =>
-    !isPrivateTabToReopen(tab) &&
-    (shownTabIds.has(tab?.tabId) || tab?.tabId === selectedTab?.tabId);
-
-  const renderTab = (tab) => (
-    <TabComponent
-      key={tab?.tabId}
-      app={tab}
-      isAsleep={
-        holdsAnApp(tab) &&
-        tab?.tabId !== selectedTab?.tabId &&
-        !isTabLoaded(tab)
-      }
-      isDevApp={isLocalDevTab(tab)}
-      isPinned={isPinnedTab(tab)}
-      isSelected={tab?.tabId === selectedTab?.tabId}
-      memoryView={
-        isDevModeOn && holdsAnApp(tab)
-          ? () => iframeRefs.current[tab.tabId]?.current
-          : undefined
-      }
-      tabInteractionLockedRef={tabInteractionLockedRef}
-      widthPx={isPinnedTab(tab) ? PINNED_TAB_WIDTH_PX : shownTabWidthPx}
-      isEntering={enteringTabIds.includes(tab?.tabId)}
-      onCloseAll={closeAllTabs}
-      onCloseOthers={closingOf(otherTabIds(tabs, tab?.tabId), tab?.tabId)}
-      onCloseToTheRight={closingOf(
-        tabIdsToTheRight(tabs, tab?.tabId),
-        tab?.tabId
-      )}
-      onDuplicate={() => duplicateTab(tab)}
-      onTogglePin={
-        isLauncherTab(tab) ? undefined : () => toggleTabPinned(tab?.tabId)
-      }
-      {...pinToBookmarksOf(tab)}
-      onClose={(request) =>
-        closeTabs([tab?.tabId], {
-          direct: true,
-          holdWidths: request?.byPointer === true,
-        })
-      }
-      onSelect={() => {
-        if (isLocalDevTab(tab)) {
-          executeEvent('open-dev-mode', {});
-          executeEvent('setSelectedTab', {
-            data: tab,
-            isDevMode: true,
-          });
-        } else {
-          executeEvent('open-apps-mode', {});
-          executeEvent('setSelectedTab', {
-            data: tab,
-          });
-        }
-      }}
-    />
-  );
-
-  // A launcher tab is locked only while its publish form holds unsaved input.
-  const closeTabNote = isLauncherTab(pendingTabToRemove)
-    ? t('core:app_tab.unsaved_publish', { postProcess: 'capitalizeFirstChar' })
-    : pendingTabToRemove?.lockMessage;
 
   const hasOpenTabs = tabs.length > 0;
   const hideAppsShellOffScreen = !show && hasOpenTabs;
@@ -2073,8 +1467,6 @@ export const AppsDesktop = ({
       }}
     >
       <RatingsCacheInitializer />
-      {/* A vote whose app page closed before the node had it. */}
-      <PendingVotesWatcher />
       <Box
         sx={{
           display: 'flex',
@@ -2084,15 +1476,6 @@ export const AppsDesktop = ({
         }}
       >
         <AppsHorizontalTabBar
-          // Tabs closed with the mouse fit the strip again once it is left,
-          // also for a tab's menu: it is on the page, outside the strip.
-          onPointerOut={(event) => {
-            const next = event.relatedTarget;
-            if (next instanceof Node && event.currentTarget.contains(next)) {
-              return;
-            }
-            setHeldTabWidthPx(null);
-          }}
           sx={{
             transition: `opacity ${show ? '200ms ease-out' : '140ms ease-in'}, transform ${show ? '200ms ease-out' : '140ms ease-in'}`,
             opacity: show ? 1 : 0,
@@ -2104,73 +1487,114 @@ export const AppsDesktop = ({
           <AppsHorizontalTabScroller
             ref={tabScrollerRef}
             sx={{
-              gap: `${TAB_STRIP_GAP_PX}px`,
+              alignItems: 'stretch',
+              gap: '2px',
               paddingLeft: `calc(6px + ${sidebarOffsetPx}px)`,
               transition: `padding-left ${SIDEBAR_CHROME_TRANSITION}`,
             }}
           >
             <DndContext
-              collisionDetection={tabCollisionDetection}
+              collisionDetection={closestCenter}
               modifiers={[restrictTabsToHorizontalAxis, restrictTabsToStrip]}
               onDragCancel={handleTabDragCancel}
               onDragEnd={handleTabDragEnd}
               onDragStart={handleTabDragStart}
               sensors={sensors}
             >
-              {pinnedTabs.length > 0 && (
-                <SortableContext
-                  items={pinnedTabs.map((tab) => tab.tabId)}
-                  strategy={horizontalListSortingStrategy}
+              <SortableContext
+                items={tabs.map((tab) => tab?.tabId)}
+                strategy={horizontalListSortingStrategy}
+              >
+                <Box
+                  sx={{
+                    display: 'flex',
+                    gap: '2px',
+                    ...(tabStripCompresses
+                      ? {
+                          flex: '1 1 auto',
+                          maxWidth: '100%',
+                          minWidth: 0,
+                          overflow: 'hidden',
+                        }
+                      : {
+                          flex: '0 0 auto',
+                          overflow: 'visible',
+                          width: 'max-content',
+                        }),
+                  }}
                 >
-                  <Box
-                    data-tab-group="pinned"
-                    sx={{
-                      display: 'flex',
-                      flex: '0 0 auto',
-                      gap: `${TAB_STRIP_GAP_PX}px`,
-                    }}
-                  >
-                    {pinnedTabs.map(renderTab)}
-                  </Box>
-                </SortableContext>
-              )}
-              {unpinnedTabs.length > 0 && (
-                <AppsHorizontalTabScrollArea
-                  data-tab-group="unpinned"
-                  ref={tabScrollAreaRef}
-                >
-                  <SortableContext
-                    items={unpinnedTabs.map((tab) => tab.tabId)}
-                    strategy={horizontalListSortingStrategy}
-                  >
-                    <Box
-                      sx={{
-                        display: 'flex',
-                        gap: `${TAB_STRIP_GAP_PX}px`,
-                        width: 'max-content',
+                  {tabs.map((tab) => (
+                    <TabComponent
+                      key={tab?.tabId}
+                      app={tab}
+                      isDevApp={isLocalDevTab(tab)}
+                      isSelected={tab?.tabId === selectedTab?.tabId}
+                      tabInteractionLockedRef={tabInteractionLockedRef}
+                      tabStripCompresses={tabStripCompresses}
+                      isEntering={enteringTabIds.includes(tab?.tabId)}
+                      isVisuallySelected={
+                        delayedVisualActiveTabId === tab?.tabId ||
+                        (tab?.tabId === selectedTab?.tabId &&
+                          pendingVisualTabActivationId !== tab?.tabId)
+                      }
+                      onCloseAll={closeAllTabs}
+                      onDuplicate={() => duplicateTab(tab)}
+                      onClose={() => {
+                        executeEvent('removeTab', {
+                          data: tab,
+                        });
                       }}
-                    >
-                      {unpinnedTabs.map(renderTab)}
-                    </Box>
-                  </SortableContext>
-                </AppsHorizontalTabScrollArea>
-              )}
+                      onSelect={() => {
+                        if (isLocalDevTab(tab)) {
+                          executeEvent('open-dev-mode', {});
+                          executeEvent('setSelectedTab', {
+                            data: tab,
+                            isDevMode: true,
+                          });
+                        } else {
+                          executeEvent('open-apps-mode', {});
+                          executeEvent('setSelectedTab', {
+                            data: tab,
+                          });
+                        }
+                      }}
+                    />
+                  ))}
+                </Box>
+              </SortableContext>
             </DndContext>
 
             <AppsHorizontalTabAddButton
               ref={tabAddButtonRef}
-              aria-label={t('core:app_tab.new_tab', {
-                postProcess: 'capitalizeFirstChar',
-              })}
               disableRipple
-              onClick={openNewTab}
+              onClick={openDashboardFromTabs}
               sx={(theme) => ({
+                backgroundColor: isAddTabFocused
+                  ? alpha(
+                      theme.palette.primary.main,
+                      theme.palette.mode === 'dark' ? 0.78 : 0.88
+                    )
+                  : undefined,
+                borderColor: isAddTabFocused ? 'transparent' : undefined,
+                color: isAddTabFocused
+                  ? theme.palette.mode === 'dark'
+                    ? theme.palette.common.white
+                    : theme.palette.primary.contrastText
+                  : undefined,
                 '&:hover': {
-                  backgroundColor:
-                    theme.palette.mode === 'dark'
-                      ? alpha(theme.palette.common.white, 0.08)
-                      : alpha(theme.palette.common.black, 0.06),
-                  color: theme.palette.text.primary,
+                  backgroundColor: isAddTabFocused
+                    ? alpha(
+                        theme.palette.primary.main,
+                        theme.palette.mode === 'dark' ? 0.86 : 0.94
+                      )
+                    : theme.palette.mode === 'dark'
+                      ? 'rgba(255, 255, 255, 0.08)'
+                      : 'rgba(0, 0, 0, 0.06)',
+                  color: isAddTabFocused
+                    ? theme.palette.mode === 'dark'
+                      ? theme.palette.common.white
+                      : theme.palette.primary.contrastText
+                    : theme.palette.text.primary,
                 },
               })}
             >
@@ -2188,6 +1612,29 @@ export const AppsDesktop = ({
             width: '100%',
           }}
         >
+          {desktopViewMode === 'apps' && mode === 'home' && (
+            <Box
+              sx={{
+                display: 'flex',
+                flexDirection: 'column',
+                height: appsContentHeight,
+                overflow: 'auto',
+                width: '100%',
+              }}
+            >
+              <Spacer height="30px" />
+
+              <AppsHomeDesktop
+                myName={myName}
+                availableQapps={availableQapps}
+                setMode={setMode}
+                myApp={myApp}
+                myWebsite={myWebsite}
+                myAddress={myAddress}
+              />
+            </Box>
+          )}
+
           {desktopViewMode === 'dev' &&
             devMode === 'home' &&
             !isNewTabWindow && (
@@ -2215,35 +1662,91 @@ export const AppsDesktop = ({
               </Box>
             )}
 
-          {viewerTabs.map((tab) => {
-            if (!isTabLoaded(tab)) return null;
-            if (isLauncherTab(tab)) {
-              return (
-                <LauncherTabView
-                  allQapps={allQapps}
-                  availableQapps={availableQapps}
-                  categories={categories}
-                  contentHeight={appsContentHeight}
-                  getQapps={refreshLibrary}
-                  isShown={
-                    show &&
-                    desktopViewMode === 'apps' &&
-                    tab.tabId === selectedTab?.tabId
-                  }
-                  key={tab.tabId}
-                  myAddress={myAddress}
-                  myApp={myApp}
-                  myName={myName}
-                  myWebsite={myWebsite}
-                  onChange={updateLauncherTab}
-                  onUnsavedPublishChange={setLauncherTabUnsaved}
-                  state={
-                    launcherTabStates[tab.tabId] ?? INITIAL_LAUNCHER_TAB_STATE
-                  }
-                  tabId={tab.tabId}
-                />
-              );
+          <AppsLibraryDesktop
+            availableQapps={availableQapps}
+            categories={categories}
+            contentHeight={appsContentHeight}
+            externalSearchRequest={librarySearchRequest}
+            getQapps={async () => {
+              await getQapps();
+              refreshRatings();
+            }}
+            hasPublishApp={!!(myApp || myWebsite)}
+            isShow={
+              desktopViewMode === 'apps' && mode === 'library' && !selectedTab
             }
+            myName={myName}
+            myAddress={myAddress}
+            setMode={setMode}
+          />
+
+          {desktopViewMode === 'apps' && mode === 'appInfo' && !selectedTab && (
+            <Box
+              sx={{
+                height: appsContentHeight,
+                overflow: 'auto',
+                width: '100%',
+              }}
+            >
+              <AppInfo app={selectedAppInfo} myName={myName} />
+            </Box>
+          )}
+
+          {desktopViewMode === 'apps' &&
+            mode === 'appInfo-from-category' &&
+            !selectedTab && (
+              <Box
+                sx={{
+                  height: appsContentHeight,
+                  overflow: 'auto',
+                  width: '100%',
+                }}
+              >
+                <AppInfo app={selectedAppInfo} myName={myName} />
+              </Box>
+            )}
+
+          <AppsCategoryDesktop
+            availableQapps={availableQapps}
+            contentHeight={appsContentHeight}
+            isShow={
+              desktopViewMode === 'apps' && mode === 'category' && !selectedTab
+            }
+            category={selectedCategory}
+            myName={myName}
+          />
+
+          {desktopViewMode === 'apps' &&
+            (mode === 'publish' ||
+              mode === 'publish-app' ||
+              mode === 'publish-website') &&
+            !selectedTab && (
+              <Box
+                sx={{
+                  height: appsContentHeight,
+                  overflow: 'auto',
+                  width: '100%',
+                }}
+              >
+                <AppPublish
+                  categories={categories}
+                  myAddress={myAddress}
+                  myName={myName}
+                  initialName={publishEditTarget?.name}
+                  initialAppType={
+                    publishEditTarget?.service ??
+                    (mode === 'publish-website' ? 'WEBSITE' : 'APP')
+                  }
+                  isAppTypeLocked={
+                    mode === 'publish-app' ||
+                    mode === 'publish-website' ||
+                    !!publishEditTarget
+                  }
+                />
+              </Box>
+            )}
+
+          {viewerTabs.map((tab) => {
             const hideContentForDevHome =
               desktopViewMode === 'dev' &&
               devMode === 'home' &&
@@ -2298,6 +1801,31 @@ export const AppsDesktop = ({
           })}
 
           {isNewTabWindow &&
+            desktopViewMode === 'apps' &&
+            mode === 'viewer' && (
+              <Box
+                sx={{
+                  display: 'flex',
+                  flexDirection: 'column',
+                  height: appsContentHeight,
+                  overflow: 'auto',
+                  width: '100%',
+                }}
+              >
+                <Spacer height="30px" />
+
+                <AppsHomeDesktop
+                  availableQapps={availableQapps}
+                  myApp={myApp}
+                  myName={myName}
+                  myWebsite={myWebsite}
+                  myAddress={myAddress}
+                  setMode={setMode}
+                />
+              </Box>
+            )}
+
+          {isNewTabWindow &&
             desktopViewMode === 'dev' &&
             devMode === 'viewer' && (
               <Box
@@ -2346,7 +1874,7 @@ export const AppsDesktop = ({
               postProcess: 'capitalizeFirstChar',
             })}
           </DialogContentText>
-          {closeTabNote && (
+          {pendingTabToRemove?.lockMessage && (
             <DialogContentText
               sx={{
                 ...dialogContentTextSx,
@@ -2355,7 +1883,7 @@ export const AppsDesktop = ({
                 marginTop: 1.4,
               }}
             >
-              {closeTabNote}
+              {pendingTabToRemove.lockMessage}
             </DialogContentText>
           )}
         </DialogContent>
@@ -2388,8 +1916,6 @@ export const AppsDesktop = ({
         info={infoSnack}
         setInfo={setInfoSnack}
       />
-      <QAppContextMenu />
-      <QAppSavesNotice />
     </AppsParent>
   );
 };

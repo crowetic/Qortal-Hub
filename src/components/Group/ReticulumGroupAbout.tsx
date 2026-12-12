@@ -25,9 +25,6 @@ import { subscribeToEvent, unsubscribeFromEvent } from '../../utils/events';
 import { WrapperUserAction } from '../WrapperUserAction';
 import { getNameInfo } from './groupApi';
 import { GroupScoreBadge } from './ReticulumGroupLevel';
-import { useGroupAvatarName } from './useGroupAvatarNames';
-import { useGroupAvatarPicture } from './groupAvatarPicture';
-import { groupAvatarUrl } from './groupAvatarName';
 import {
   getCommunityLevel,
   getLegacyLevel,
@@ -156,11 +153,11 @@ export const ReticulumGroupAboutModal = () => {
     data?.isOpen === true ||
     data?.groupType === 0 ||
     data?.groupType === 'OPEN';
-  const groupScore = useReticulumGroupScore(groupId);
-  const avatarName = useGroupAvatarName(groupId, ownerAddress, ownerName);
-  const avatarUrl = groupAvatarUrl(getBaseApiReact(), avatarName, groupId);
-  // Tried again while Core still builds it (groupAvatarPicture.ts).
-  const avatarSrc = useGroupAvatarPicture(avatarUrl);
+  const groupScore = useReticulumGroupScore(groupId, isOpen);
+  const avatarUrl =
+    ownerName && groupId
+      ? `${getBaseApiReact()}/arbitrary/THUMBNAIL/${ownerName}/qortal_group_avatar_${groupId}?async=true`
+      : undefined;
 
   const measureDescription = useCallback(() => {
     const element = descriptionRef.current;
@@ -262,7 +259,7 @@ export const ReticulumGroupAboutModal = () => {
                   onError: () => setAvatarLoaded(false),
                   onLoad: () => setAvatarLoaded(true),
                 }}
-                src={avatarSrc}
+                src={avatarUrl}
                 sx={{
                   backgroundColor: 'rgba(255,255,255,0.045)',
                   fontSize: 28,
@@ -272,7 +269,7 @@ export const ReticulumGroupAboutModal = () => {
                   width: 82,
                 }}
               >
-                {!avatarLoaded || !avatarSrc ? (
+                {!avatarLoaded ? (
                   <Box
                     alt=""
                     aria-hidden

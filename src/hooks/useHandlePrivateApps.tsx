@@ -9,42 +9,10 @@ import {
   sortablePinnedAppsAtom,
 } from '../atoms/global';
 import { saveToLocalStorage } from '../components/Apps/AppsNavBarDesktop';
-import {
-  inLauncherTab,
-  useLauncherTabId,
-} from '../components/Apps/launcherTabs';
 import { base64ToUint8Array } from '../qdn/encryption/group-encryption';
 import { uint8ArrayToObject } from '../encryption/encryption.ts';
-import { useAtom, useSetAtom, useStore } from 'jotai';
+import { useAtom, useSetAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
-import {
-  findPrivatePin,
-  makePinLogo,
-  pinLogoHash,
-  pinShowsLogo,
-  withPinLogo,
-} from '../components/Apps/AppsLauncher/privateAppLogos';
-import { pinKeyOf } from '../components/Apps/AppsLauncher/savedAppsKeys';
-import type { PinnedApp } from '../utils/pinnedAppsSettings';
-import {
-  getPinnedAppsAccount,
-  savePinnedAppsFor,
-} from '../utils/pinnedAppsStorage';
-import { upsertPrivatePinnedApp } from './privatePinnedApps';
-import { privateAppPreviewUrl } from './privateAppPreview';
-
-export type OpenPrivateAppOptions = {
-  /**
-   * Asked between the steps. Once it gives false (the tab the app was for
-   * was closed, or another account signed in), openApp stops: the app does
-   * not open, and its message closes instead of turning into another.
-   */
-  isWanted?: () => boolean;
-  /** Takes the opened app's tab, instead of the addTab event. */
-  openTab?: (tab: Record<string, any>) => void;
-};
-
-let lastOpenId = 0;
 
 export const useHandlePrivateApps = () => {
   const [status, setStatus] = useState('');
@@ -52,60 +20,13 @@ export const useHandlePrivateApps = () => {
   const [infoSnackCustom, setInfoSnackCustom] = useAtom(infoSnackGlobalAtom);
   const setSortablePinnedApps = useSetAtom(sortablePinnedAppsAtom);
   const setSettingsLocalLastUpdated = useSetAtom(settingsLocalLastUpdatedAtom);
-  const store = useStore();
-  // Inside a launcher tab the app opens in its place, once it is decrypted.
-  const launcherTabId = useLauncherTabId();
   const { t } = useTranslation(['auth', 'core', 'group', 'question']);
-
-  /**
-   * A pinned app shows the logo it has now, made small: a Hub that has the
-   * pin from QDN, or kept it from before, has none or an older one. Only for
-   * `address`, the account that opened it, while it is signed in, and only
-   * while the app is pinned. The pin list's time stays: its pins didn't
-   * change.
-   */
-  const refreshPinnedLogo = async (
-    address: string | null,
-    privateAppProperties,
-    base64Logo
-  ) => {
-    const hash = pinLogoHash(base64Logo);
-    if (!address || !hash || getPinnedAppsAccount() !== address) return;
-    const key = pinKeyOf({ isPrivate: true, privateAppProperties });
-    const pinned = findPrivatePin(
-      store.get(sortablePinnedAppsAtom) as PinnedApp[],
-      key
-    );
-    const source = `data:image/png;base64,${base64Logo}`;
-    // A logo the pin has for this hash stays, also one kept whole where it
-    // couldn't be made small: it isn't drawn again at every open.
-    if (!pinned || pinShowsLogo(pinned, hash, source)) return;
-    // Where it can't be made small, this Hub shows it as it is.
-    const logo = (await makePinLogo(source)) ?? source;
-    if (getPinnedAppsAccount() !== address) return;
-    const pins = (store.get(sortablePinnedAppsAtom) ?? []) as PinnedApp[];
-    const next = withPinLogo(pins, key, { logo, hash });
-    if (next === pins) return;
-    store.set(sortablePinnedAppsAtom, next as never);
-    savePinnedAppsFor(address, next, localStorage, { keepTime: true });
-  };
 
   const openApp = async (
     privateAppProperties,
     addToPinnedApps,
-    setLoadingStatePrivateApp,
-    { isWanted, openTab }: OpenPrivateAppOptions = {}
+    setLoadingStatePrivateApp
   ) => {
-    // The account whose pin may get the app's logo.
-    const account = getPinnedAppsAccount();
-    // Marks this call's messages, so stopping closes its own and no other.
-    lastOpenId += 1;
-    const sourceId = `private-app-${lastOpenId}`;
-    const stillWanted = () => !isWanted || isWanted();
-    const stop = () => {
-      executeEvent('closeGlobalSnackBar', { sourceId });
-      return false;
-    };
     try {
       if (setLoadingStatePrivateApp) {
         setLoadingStatePrivateApp(
@@ -122,7 +43,6 @@ export const useHandlePrivateApps = () => {
           postProcess: 'capitalizeFirstChar',
         }),
         duration: null,
-        sourceId,
       });
       const urlData = `${getBaseApiReact()}/arbitrary/${
         privateAppProperties?.service
@@ -179,7 +99,6 @@ export const useHandlePrivateApps = () => {
         }
         throw error;
       }
-      if (!stillWanted()) return stop();
 
       let decryptedData;
       try {
@@ -207,7 +126,6 @@ export const useHandlePrivateApps = () => {
         }
         throw error;
       }
-      if (!stillWanted()) return stop();
 
       try {
         const convertToUint = base64ToUint8Array(decryptedData);
@@ -219,7 +137,6 @@ export const useHandlePrivateApps = () => {
             message: t('core:message.generic.building_app', {
               postProcess: 'capitalizeFirstChar',
             }),
-            sourceId,
           });
 
           const buildPrivatePreview = async () => {
@@ -234,28 +151,18 @@ export const useHandlePrivateApps = () => {
               body: UintToObject?.app,
             });
 
-            const url = privateAppPreviewUrl(
-              getBaseApiReact(),
-              response.ok ? await response.text() : ''
-            );
-            if (!url) {
-              // 401/403: the node builds previews only with its API key.
-              const needsOwnNode =
-                response.status === 401 || response.status === 403;
+            if (!response.ok) {
               throw new Error(
-                t(
-                  needsOwnNode
-                    ? 'core:message.error.private_app_needs_own_node'
-                    : 'core:message.error.build_app',
-                  { postProcess: 'capitalizeFirstChar' }
-                )
+                t('core:message.error.build_app', {
+                  postProcess: 'capitalizeFirstChar',
+                })
               );
             }
-            return url;
+
+            return createEndpoint(await response.text());
           };
 
           const previewUrl = await buildPrivatePreview();
-          if (!stillWanted()) return stop();
 
           const refreshFunc = async (tabId) => {
             try {
@@ -287,12 +194,6 @@ export const useHandlePrivateApps = () => {
           const logo = UintToObject?.logo
             ? `data:image/png;base64,${UintToObject?.logo}`
             : null;
-          // The tab and a pin made here show the whole logo: the hash a pin
-          // keeps with its small copy stays off them, so a pin made from the
-          // tab is made small at its next open.
-          const { logoHash: _pinLogoHash, ...rest } =
-            privateAppProperties ?? {};
-          const properties = { ...rest, logo, appName };
 
           const dataBody = {
             identifier: privateAppProperties?.identifier,
@@ -301,36 +202,38 @@ export const useHandlePrivateApps = () => {
             url: previewUrl,
             isPreview: true,
             isPrivate: true,
-            privateAppProperties: properties,
+            privateAppProperties: { ...privateAppProperties, logo, appName },
             filePath: '',
             refreshFunc: (tabId) => {
               void refreshFunc(tabId);
             },
           };
-          if (openTab) {
-            openTab(dataBody);
-          } else {
-            executeEvent('addTab', {
-              data: inLauncherTab(dataBody, launcherTabId),
-            });
-          }
+          executeEvent('addTab', {
+            data: dataBody,
+          });
           setInfoSnackCustom({
             type: 'success',
             message: t('core:message.generic.opened', {
               postProcess: 'capitalizeFirstChar',
             }),
-            sourceId,
           });
           if (setLoadingStatePrivateApp) {
             setLoadingStatePrivateApp(``);
           }
           if (addToPinnedApps) {
             setSortablePinnedApps((prev) => {
-              const updatedApps = upsertPrivatePinnedApp(prev, {
-                isPrivate: true,
-                isPreview: true,
-                privateAppProperties: properties,
-              });
+              const updatedApps = [
+                ...prev,
+                {
+                  isPrivate: true,
+                  isPreview: true,
+                  privateAppProperties: {
+                    ...privateAppProperties,
+                    logo,
+                    appName,
+                  },
+                },
+              ];
 
               saveToLocalStorage(
                 'ext_saved_settings',
@@ -341,12 +244,6 @@ export const useHandlePrivateApps = () => {
             });
             setSettingsLocalLastUpdated(Date.now());
           }
-          void refreshPinnedLogo(
-            account,
-            privateAppProperties,
-            UintToObject?.logo
-          ).catch((error) => console.error(error));
-          return true;
         }
       } catch (error) {
         if (setLoadingStatePrivateApp) {
@@ -362,8 +259,6 @@ export const useHandlePrivateApps = () => {
         throw error;
       }
     } catch (error) {
-      // Nothing to report about an app no longer wanted.
-      if (!stillWanted()) return stop();
       setInfoSnackCustom({
         type: 'error',
         message:
@@ -371,10 +266,8 @@ export const useHandlePrivateApps = () => {
           t('core:message.error.fetch_app', {
             postProcess: 'capitalizeFirstChar',
           }),
-        sourceId,
       });
     }
-    return false;
   };
   return {
     openApp,

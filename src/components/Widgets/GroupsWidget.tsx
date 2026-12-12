@@ -23,8 +23,6 @@ import {
   Typography,
   useTheme,
 } from '@mui/material';
-import { GroupPictureAvatar } from '../Group/GroupPictureAvatar';
-import { groupAvatarUrl } from '../Group/groupAvatarName';
 import { alpha } from '@mui/material/styles';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { useAtom, useAtomValue } from 'jotai';
@@ -53,8 +51,6 @@ import {
   joinRequestsCacheAtom,
   memberGroupsWithReticulumChatAtom,
   myGroupsWhereIAmAdminAtom,
-  muteExpiryTickAtom,
-  notificationSettingsCacheAtom,
   reticulumChatEnabledAtom,
   timestampEnterDataAtom,
   userInfoAtom,
@@ -69,25 +65,14 @@ import {
   getBlueTier1ButtonSx,
   getBlueTier1PillSurface,
 } from '../Group/groupActivityColorSystem';
-import {
-  getGroupMentionCountConsideringMute,
-  getGroupUnreadCountConsideringMute,
-  groupHasMentionConsideringMute,
-} from '../../utils/qChatNotificationSettings';
 import { GroupActivityEmptyStateGraphic } from '../Group/GroupActivityEmptyStateGraphic';
-import { GROUP_ROLES_CHANGED_EVENT } from '../Group/useOpenGroupRoles';
 import {
   orderReticulumGroups,
   readReticulumGroupOrder,
   subscribeToReticulumGroupOrder,
 } from '../Group/reticulumGroupRail';
 import { QAppWidgetContainer } from './QAppWidgetContainer';
-import { homeWindowWiderThan } from '../Group/HomeDesktop/homeWindows';
-import { useGroupAvatarNames } from '../Group/useGroupAvatarNames';
 import type { WidgetDisplayMode } from './DashboardWidgetFrame';
-
-/** From this width of its Home window, three columns and side-by-side rows. */
-const GROUPS_WIDGET_WIDE_PX = 520;
 
 type GroupsWidgetTab = 'notifications' | 'invites' | 'requests' | 'promoted';
 
@@ -323,9 +308,12 @@ const buildJoinRequestItems = (
   );
 
 const getGroupAvatarUrl = (
-  avatarName: string | null,
+  ownerName: string | null,
   groupId: string | number
-) => groupAvatarUrl(getBaseApiReact(), avatarName, groupId);
+) =>
+  ownerName
+    ? `${getBaseApiReact()}/arbitrary/THUMBNAIL/${encodeURIComponent(ownerName)}/qortal_group_avatar_${groupId}?async=true`
+    : null;
 
 const normalizeSnippet = (value: unknown, fallback: string) => {
   if (typeof value !== 'string') {
@@ -873,7 +861,7 @@ export const GroupsWidget = ({
   >;
   const groupsProperties = useAtomValue(groupsPropertiesAtom) as Record<
     string,
-    { isOpen?: boolean; owner?: string } | undefined
+    { isOpen?: boolean } | undefined
   >;
   const groupChatTimestamps = useAtomValue(groupChatTimestampsAtom) as Record<
     string,
@@ -883,16 +871,6 @@ export const GroupsWidget = ({
     string,
     number | undefined
   >;
-  const groupAvatarSubjects = useMemo(
-    () =>
-      (memberGroups ?? []).map((group: any) => ({
-        groupId: group?.groupId,
-        owner: groupsProperties[String(group?.groupId)]?.owner ?? group?.owner,
-        ownerName: ownerNamesByGroupId?.[String(group?.groupId)] ?? null,
-      })),
-    [groupsProperties, memberGroups, ownerNamesByGroupId]
-  );
-  const avatarNamesByGroupId = useGroupAvatarNames(groupAvatarSubjects);
   const userInfo = useAtomValue(userInfoAtom);
   const [groupInvitesCache, setGroupInvitesCache] = useAtom(
     groupInvitesCacheAtom
@@ -903,10 +881,6 @@ export const GroupsWidget = ({
   const groupInvitesCacheRef = useRef(groupInvitesCache);
   const joinRequestsCacheRef = useRef(joinRequestsCache);
   const dismissedIdsMutationVersionRef = useRef(0);
-  const muteCache = useAtomValue(notificationSettingsCacheAtom);
-  // A timed mute runs out by the clock: the counts below are worked out again
-  // at each tick, as the rail's are.
-  const muteExpiryTick = useAtomValue(muteExpiryTickAtom);
   const [activeTab, setActiveTab] = useState<GroupsWidgetTab>('notifications');
   const [manualGroupOrder, setManualGroupOrder] = useState(
     readReticulumGroupOrder
@@ -1040,16 +1014,13 @@ export const GroupsWidget = ({
           }
           const groupId = String(numericGroupId);
           const summary = group?.reticulumChatSummary;
-          const groupSettings = muteCache[String(group?.groupId)];
           const newMessageCount = Math.max(
             0,
-            Math.trunc(
-              getGroupUnreadCountConsideringMute(groupSettings, summary)
-            )
+            Math.trunc(Number(summary?.unreadCount) || 0)
           );
-          // Muted channels' mentions are left out, as the rail's @ leaves them.
-          const mentionCount = Math.trunc(
-            getGroupMentionCountConsideringMute(groupSettings, summary)
+          const mentionCount = Math.max(
+            0,
+            Math.trunc(Number(summary?.mentionCount) || 0)
           );
           if (newMessageCount === 0 && mentionCount === 0) return null;
 
@@ -1061,20 +1032,18 @@ export const GroupsWidget = ({
                 : 0;
           const groupName =
             group?.groupName || t('groups_widget.group_named', { id: groupId });
-          const avatarName = avatarNamesByGroupId[groupId] ?? null;
+          const ownerName = ownerNamesByGroupId?.[groupId] ?? null;
 
           return {
-            avatarUrl: getGroupAvatarUrl(avatarName, groupId),
+            avatarUrl: getGroupAvatarUrl(ownerName, groupId),
             groupId,
             groupName,
             id: `reticulum:${groupId}`,
             isEncryptedLike: false,
             isGenericMessage: false,
             isUnread: true,
-            hasUnreadMention: groupHasMentionConsideringMute(
-              groupSettings,
-              summary
-            ),
+            hasUnreadMention:
+              mentionCount > 0 || summary?.hasUnreadMention === true,
             mentionCount,
             newMessageCount,
             openedAt: 0,
@@ -1128,10 +1097,10 @@ export const GroupsWidget = ({
             ((!timestampEnterData[groupId] &&
               Date.now() - timestamp < 900000) ||
               (timestampEnterData[groupId] ?? 0) < timestamp));
-        const avatarName = avatarNamesByGroupId[groupId] ?? null;
+        const ownerName = ownerNamesByGroupId?.[groupId] ?? null;
 
         return {
-          avatarUrl: getGroupAvatarUrl(avatarName, groupId),
+          avatarUrl: getGroupAvatarUrl(ownerName, groupId),
           groupId,
           groupName,
           id: `${groupId}:${timestamp}:${group.sender ?? 'unknown'}`,
@@ -1151,14 +1120,12 @@ export const GroupsWidget = ({
       .sort(sortGroupNotificationItems)
       .slice(0, GROUP_NOTIFICATION_PREVIEW_LIMIT);
   }, [
-    avatarNamesByGroupId,
     currentAddress,
     groupChatTimestamps,
     groupsProperties,
     manualGroupOrder,
     memberGroups,
-    muteCache,
-    muteExpiryTick,
+    ownerNamesByGroupId,
     reticulumChatEnabled,
     t,
     timestampEnterData,
@@ -1680,7 +1647,6 @@ export const GroupsWidget = ({
           throw new Error(response.error);
         }
 
-        executeEvent(GROUP_ROLES_CHANGED_EVENT, { groupId: request.groupId });
         setRequests((current) =>
           current.filter((currentRequest) => currentRequest.id !== request.id)
         );
@@ -2227,9 +2193,9 @@ export const GroupsWidget = ({
         flex: '1 1 auto',
         gap: '12px',
         gridAutoRows: isCompact ? '98px' : '104px',
-        gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
-        [homeWindowWiderThan(GROUPS_WIDGET_WIDE_PX)]: {
-          gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
+        gridTemplateColumns: {
+          xs: 'repeat(2, minmax(0, 1fr))',
+          sm: 'repeat(3, minmax(0, 1fr))',
         },
         minHeight: 0,
         overflowY: 'auto',
@@ -2288,9 +2254,9 @@ export const GroupsWidget = ({
             },
           }}
         >
-          <GroupPictureAvatar
+          <Avatar
             alt={item.groupName}
-            url={item.avatarUrl}
+            src={item.avatarUrl ?? undefined}
             sx={{
               bgcolor: alpha(theme.palette.primary.main, 0.12),
               color: theme.palette.text.primary,
@@ -2300,7 +2266,7 @@ export const GroupsWidget = ({
             }}
           >
             {item.groupName.charAt(0).toUpperCase()}
-          </GroupPictureAvatar>
+          </Avatar>
 
           <Box
             sx={{
@@ -2522,9 +2488,9 @@ export const GroupsWidget = ({
                   },
                 }}
               >
-                <GroupPictureAvatar
+                <Avatar
                   alt={item.groupName}
-                  url={item.avatarUrl}
+                  src={item.avatarUrl ?? undefined}
                   sx={{
                     bgcolor: alpha(theme.palette.primary.main, 0.12),
                     color: theme.palette.text.primary,
@@ -2534,7 +2500,7 @@ export const GroupsWidget = ({
                   }}
                 >
                   {item.groupName.charAt(0).toUpperCase()}
-                </GroupPictureAvatar>
+                </Avatar>
 
                 <Box
                   sx={{
@@ -3376,12 +3342,9 @@ export const GroupsWidget = ({
                   display: '-webkit-box',
                   fontSize: isCompact ? '0.72rem' : '0.75rem',
                   lineHeight: 1.38,
-                  maxWidth: '100%',
+                  maxWidth: { xs: '100%', sm: '62%' },
                   overflow: 'hidden',
-                  [homeWindowWiderThan(GROUPS_WIDGET_WIDE_PX)]: {
-                    maxWidth: '62%',
-                    pr: '8px',
-                  },
+                  pr: { sm: '8px' },
                   WebkitBoxOrient: 'vertical',
                   WebkitLineClamp: 2,
                   wordBreak: 'break-word',
@@ -3395,10 +3358,7 @@ export const GroupsWidget = ({
                   color: theme.palette.text.secondary,
                   columnGap: '12px',
                   display: 'grid',
-                  gridTemplateColumns: '1fr',
-                  [homeWindowWiderThan(GROUPS_WIDGET_WIDE_PX)]: {
-                    gridTemplateColumns: 'minmax(0, 1fr) auto',
-                  },
+                  gridTemplateColumns: { xs: '1fr', sm: 'minmax(0, 1fr) auto' },
                   pt: '2px',
                   rowGap: '8px',
                 }}
@@ -3425,12 +3385,8 @@ export const GroupsWidget = ({
                   sx={{
                     alignItems: 'center',
                     display: 'flex',
-                    justifySelf: 'stretch',
-                    justifyContent: 'stretch',
-                    [homeWindowWiderThan(GROUPS_WIDGET_WIDE_PX)]: {
-                      justifySelf: 'end',
-                      justifyContent: 'flex-end',
-                    },
+                    justifySelf: { xs: 'stretch', sm: 'end' },
+                    justifyContent: { xs: 'stretch', sm: 'flex-end' },
                     minHeight: '27px',
                   }}
                 >

@@ -56,15 +56,9 @@ export function useMessageReadObserver(
   const markRef = useRef(markMessagesRead);
 
   // Keep the refs in sync on every render (no deps array = run after every render).
-  useEffect(() => {
-    myAddressRef.current = myAddress;
-  });
-  useEffect(() => {
-    readReceiptsRef.current = readReceipts;
-  });
-  useEffect(() => {
-    markRef.current = markMessagesRead;
-  });
+  useEffect(() => { myAddressRef.current = myAddress; });
+  useEffect(() => { readReceiptsRef.current = readReceipts; });
+  useEffect(() => { markRef.current = markMessagesRead; });
 
   // Create the observer once on mount.
   useEffect(() => {
@@ -140,6 +134,7 @@ export function useMessageReadObserver(
       window.removeEventListener('focus', recheck);
       document.removeEventListener('visibilitychange', recheck);
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []); // Intentionally once — root is a stable DOM ref, captured once is correct.
 
   /**

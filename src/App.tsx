@@ -10,7 +10,6 @@ import { useDropzone } from 'react-dropzone';
 import { Box, ButtonBase, Typography, useTheme } from '@mui/material';
 import { AnimatePresence } from 'framer-motion';
 import { decryptStoredWallet } from './utils/decryptWallet';
-import { resetPublishedViewChannel } from './utils/qChatViewContextSuppression';
 import {
   getWalletErrorMessage,
   getWalletFieldLabel,
@@ -71,7 +70,6 @@ import { useAppModals } from './hooks/useAppModals';
 import { useAppReset } from './hooks/useAppReset';
 import { useAppMessageHandler } from './hooks/useAppMessageHandler';
 import { QortinoNotificationHost } from './components/Snackbar/QortinoNotificationHost';
-import { QortinoAgentHost } from './components/Group/QortinoAgent/QortinoAgentHost';
 import { getWallets, storeWallets } from './background/background.ts';
 import {
   executeEvent,
@@ -107,10 +105,9 @@ import { NotAuthenticated } from './components/NotAuthenticated.tsx';
 import { useFetchResources } from './hooks/useFetchResources.tsx';
 import { useHandleUserInfo } from './hooks/useHandleUserInfo.tsx';
 import { Minting } from './components/Minting/Minting';
-import { NodeManagerHost } from './components/NodeManager/NodeManager';
 import { isRunningGateway } from './qortal/qortal-requests.ts';
 import { useBlockedAddressesLoader } from './hooks/useBlockUsers.tsx';
-import { ExplorerWindow } from './components/Explorer/ExplorerWindow';
+import { UserLookup } from './components/UserLookup.tsx/UserLookup';
 import { RegisterName } from './components/RegisterName';
 import { BuyQortInformation } from './components/BuyQortInformation';
 import { PdfViewer } from './common/PdfViewer';
@@ -127,7 +124,6 @@ import {
 import { CoreSetup } from './components/CoreSetup.tsx';
 import { usePresence } from './hooks/usePresence';
 import { useReticulumDmAccountRegistration } from './hooks/useReticulumDmAccountRegistration';
-import { useReticulumDmKeys } from './hooks/useReticulumDmKeys';
 import { useAuth } from './hooks/useAuth.tsx';
 import type { extStates } from './types/app';
 import { AppContextInterface, QORTAL_APP_CONTEXT } from './context/AppContext';
@@ -138,8 +134,6 @@ import {
   CustomTitleBar,
   CUSTOM_TITLE_BAR_HEIGHT,
 } from './components/Desktop/CustomTitleBar';
-import { AppsBar } from './components/Desktop/AppsBar/AppsBar';
-import { useAppsBarSettings } from './components/Desktop/AppsBar/useAppsBar';
 import { isDisabledLegacy } from './constants/featureFlags';
 import { roundUpToDecimals } from './utils/numberFunctions.ts';
 import { GlobalQortalNavBar } from './components/Desktop/GlobalQortalNavBar.tsx';
@@ -154,6 +148,7 @@ import {
   resolveAutoLockTimeoutMinutes,
   type AutoLockTimeoutMinutes,
 } from './lib/autoLock';
+
 const MINTING_LOCAL_DEBUG_STORAGE_KEY = 'hub.mintingLocalDebug';
 const LOCAL_CORE_READY_SYNC_PERCENT = 99.95;
 
@@ -483,15 +478,6 @@ function App() {
     }
   }, [extState, setIsAppLocked, setIsIdle]);
 
-  // Main drops its Q-Chat keys and opened messages while Hub is locked, and
-  // takes keys again once it is unlocked.
-  useEffect(() => {
-    if (!isMainWindow) return;
-    void window.reticulumChat
-      ?.setLocked?.(extState === 'authenticated' && isAppLocked)
-      .catch(() => undefined);
-  }, [extState, isAppLocked]);
-
   useEffect(() => {
     if (extState !== 'authenticated' || !isMainWindow || isAppLocked) return;
     const controller = new AbortController();
@@ -570,11 +556,7 @@ function App() {
   const [creationStep, setCreationStep] = useState(1);
   const getIndividualUserInfo = useHandleUserInfo();
   useRetrieveDataLocalStorage(userInfo?.address);
-  useQortalGetSaveSettings(
-    userInfo?.name,
-    extState === 'authenticated',
-    userInfo?.address
-  );
+  useQortalGetSaveSettings(userInfo?.name, extState === 'authenticated');
   const setEnableAuthWhenSyncing = useSetAtom(enableAuthWhenSyncingAtom);
 
   const [isOpenMinting, setIsOpenMinting] = useState(false);
@@ -771,15 +753,6 @@ function App() {
     address,
   });
 
-  // DM conversation keys for main (docs/qchat-encryption.md); dropped on
-  // lock, sign-out and account switch.
-  useReticulumDmKeys({
-    managed: isMainWindow,
-    authenticated: extState === 'authenticated',
-    enabled: reticulumEnabled && reticulumChatEnabled,
-    address,
-  });
-
   const { getRootProps, getInputProps } = useDropzone({
     accept: {
       'application/json': ['.json'], // Only accept JSON files
@@ -884,12 +857,7 @@ function App() {
             message?.payload?.checkbox1?.value || false;
         }
         setConfirmRequestRead(false);
-        const answer = await showQortalRequestExtension(message?.payload);
-        // "Top up and approve": get.ts checks the choices again.
-        const budgetTopUp =
-          answer && typeof answer === 'object' && 'budgetTopUp' in answer
-            ? { budgetTopUp: answer.budgetTopUp }
-            : {};
+        await showQortalRequestExtension(message?.payload);
 
         if (qortalRequestCheckbox1Ref.current) {
           event.source.postMessage(
@@ -899,7 +867,6 @@ function App() {
               result: {
                 accepted: true,
                 checkbox1: qortalRequestCheckbox1Ref.current,
-                ...budgetTopUp,
               },
             },
             event.origin
@@ -912,7 +879,6 @@ function App() {
             requestId: message?.requestId,
             result: {
               accepted: true,
-              ...budgetTopUp,
             },
           },
           event.origin
@@ -1202,9 +1168,6 @@ function App() {
       await cleanupAudioSurfaceBeforeLogout();
       await sendOfflineBeforeLogout();
       await cleanupReticulumAccountBeforeLogout();
-      // Drop the published view channel so a later account on the same page
-      // session cannot inherit it and have its notifications suppressed.
-      resetPublishedViewChannel();
       const response = await window.sendMessage('logout', {});
       if (response) {
         clearLastAuthenticatedWalletAddress();
@@ -1652,21 +1615,6 @@ function App() {
     confirmRequestRead,
     onOkQortalRequestExtension,
   ]);
-  const onOkQortalRequestExtensionTopUp = useCallback(
-    (budgetTopUp: unknown) => {
-      const ext = messageQortalRequestExtension as
-        | { confirmCheckbox?: boolean }
-        | null
-        | undefined;
-      if (ext?.confirmCheckbox && !confirmRequestRead) return;
-      onOkQortalRequestExtension({ budgetTopUp });
-    },
-    [
-      messageQortalRequestExtension,
-      confirmRequestRead,
-      onOkQortalRequestExtension,
-    ]
-  );
   const onOpenCoreSetup = useCallback(
     () => setOpenCoreSetup(true),
     [setOpenCoreSetup]
@@ -2051,7 +1999,6 @@ function App() {
               qortalRequestCheckbox1Ref.current = checked;
             }}
             onAccept={onOkQortalRequestExtensionAccept}
-            onAcceptWithTopUp={onOkQortalRequestExtensionTopUp}
             onCancel={onCancelQortalRequestExtension}
             onCountdownComplete={onCancelQortalRequestExtension}
           />
@@ -2065,10 +2012,6 @@ function App() {
           />
         )}
 
-        {extState === 'authenticated' && isMainWindow ? (
-          <QortinoAgentHost />
-        ) : null}
-
         <QortinoNotificationHost
           open={openSnack}
           setOpen={setOpenSnack}
@@ -2076,7 +2019,7 @@ function App() {
           setInfo={setInfoSnack}
         />
 
-        <ExplorerWindow
+        <UserLookup
           isOpenDrawerLookup={isOpenDrawerLookup}
           setIsOpenDrawerLookup={setIsOpenDrawerLookup}
         />
@@ -2095,8 +2038,6 @@ function App() {
         <BuyQortInformation balance={balance} />
       </QORTAL_APP_CONTEXT.Provider>
 
-      {isAuthenticated && isMainWindow && <NodeManagerHost />}
-
       {isOpenMinting && (
         <Minting
           setIsOpenMinting={setIsOpenMinting}
@@ -2113,12 +2054,6 @@ function App() {
       )}
     </>
   );
-
-  // The pinned apps and bookmarks in the title bar, when the account turned
-  // them on in the bookmarks menu.
-  const appsBarAddress =
-    extState === 'authenticated' && isMainWindow ? userInfo?.address : null;
-  const { settings: appsBarSettings } = useAppsBarSettings(appsBarAddress);
 
   const titleBarRightNav: CustomTitleBarRightNavProps | null =
     extState === 'authenticated' && isMainWindow
@@ -2148,25 +2083,13 @@ function App() {
         ['--electron-title-bar-height' as string]: `${CUSTOM_TITLE_BAR_HEIGHT}px`,
       }}
     >
-      <CustomTitleBar
-        appsBar={
-          appsBarAddress && appsBarSettings.enabled ? (
-            <AppsBar address={appsBarAddress} />
-          ) : null
-        }
-        rightNav={titleBarRightNav}
-      />
+      <CustomTitleBar rightNav={titleBarRightNav} />
       <QAppScreenCapturePermission active={extState === 'authenticated' && isMainWindow} />
       {extState === 'authenticated' && isMainWindow && (
-        // The top bar's join window asks for the fee in mainContent's dialog.
-        <QORTAL_APP_CONTEXT.Provider
-          value={contextValue as AppContextInterface}
-        >
-          <GlobalQortalNavBar
-            desktopViewMode={desktopViewMode}
-            utilityNav={titleBarRightNav}
-          />
-        </QORTAL_APP_CONTEXT.Provider>
+        <GlobalQortalNavBar
+          desktopViewMode={desktopViewMode}
+          utilityNav={titleBarRightNav}
+        />
       )}
 
       <Box
@@ -2176,10 +2099,7 @@ function App() {
           display: 'flex',
           flexDirection: 'column',
           alignItems: 'center',
-          // Clipped, never scrolled: a box with overflow hidden can still be
-          // scrolled by a page's scrollIntoView or a focus, and that slid
-          // this whole area, tab strip and all, up under the top bar.
-          overflow: 'clip',
+          overflow: 'hidden',
         }}
       >
         {globalRuntimeFault && extState === 'authenticated' && isMainWindow ? (

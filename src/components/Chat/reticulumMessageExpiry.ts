@@ -58,10 +58,9 @@ function normalizeMessageExpiryOption(value: unknown): number | undefined {
 }
 
 export function resolveReticulumPreferredMessageExpiryDurationMs(
-  preferredDurationMs: number | null | undefined,
+  preferredDurationMs: number | undefined,
   channelExpiryDurationMs?: number
-): number | null | undefined {
-  if (preferredDurationMs === null) return null;
+): number | undefined {
   const preferredDuration = normalizeMessageExpiryOption(preferredDurationMs);
   return preferredDuration !== undefined &&
     isReticulumMessageExpiryOptionAllowed(
@@ -74,8 +73,7 @@ export function resolveReticulumPreferredMessageExpiryDurationMs(
 
 export function reticulumMessageExpiryPreferenceStorageKey(
   accountAddress: string,
-  groupId: number | string,
-  channelId?: string
+  groupId: number | string
 ): string | null {
   const normalizedAddress = String(accountAddress || '')
     .trim()
@@ -88,35 +86,26 @@ export function reticulumMessageExpiryPreferenceStorageKey(
   ) {
     return null;
   }
-  const channelSuffix = channelId
-    ? `:${encodeURIComponent(String(channelId).toLowerCase())}`
-    : '';
   return `${RETICULUM_EXPIRY_PREFERENCE_STORAGE_PREFIX}:${encodeURIComponent(
     normalizedAddress
-  )}:${normalizedGroupId}${channelSuffix}`;
+  )}:${normalizedGroupId}`;
 }
-
-const RETICULUM_EXPIRY_PREFERENCE_SENTINEL_NULL = '__null__';
 
 export function loadReticulumMessageExpiryPreference(
   accountAddress: string,
   groupId: number | string,
-  channelId?: string,
   storage?: Pick<Storage, 'getItem'>
-): number | null | undefined {
+): number | undefined {
   const key = reticulumMessageExpiryPreferenceStorageKey(
     accountAddress,
-    groupId,
-    channelId
+    groupId
   );
   if (!key) return undefined;
   try {
     const resolvedStorage =
       storage ??
       (typeof window === 'undefined' ? undefined : window.localStorage);
-    const raw = resolvedStorage?.getItem(key);
-    if (raw === RETICULUM_EXPIRY_PREFERENCE_SENTINEL_NULL) return null;
-    return normalizeMessageExpiryOption(raw);
+    return normalizeMessageExpiryOption(resolvedStorage?.getItem(key));
   } catch {
     return undefined;
   }
@@ -125,14 +114,12 @@ export function loadReticulumMessageExpiryPreference(
 export function saveReticulumMessageExpiryPreference(
   accountAddress: string,
   groupId: number | string,
-  durationMs: number | null | undefined,
-  channelId?: string,
+  durationMs: number | undefined,
   storage?: Pick<Storage, 'removeItem' | 'setItem'>
 ): boolean {
   const key = reticulumMessageExpiryPreferenceStorageKey(
     accountAddress,
-    groupId,
-    channelId
+    groupId
   );
   if (!key) return false;
   try {
@@ -140,15 +127,11 @@ export function saveReticulumMessageExpiryPreference(
       storage ??
       (typeof window === 'undefined' ? undefined : window.localStorage);
     if (!resolvedStorage) return false;
-    if (durationMs === null) {
-      resolvedStorage.setItem(key, RETICULUM_EXPIRY_PREFERENCE_SENTINEL_NULL);
+    const normalizedDuration = normalizeMessageExpiryOption(durationMs);
+    if (normalizedDuration === undefined) {
+      resolvedStorage.removeItem(key);
     } else {
-      const normalizedDuration = normalizeMessageExpiryOption(durationMs);
-      if (normalizedDuration === undefined) {
-        resolvedStorage.removeItem(key);
-      } else {
-        resolvedStorage.setItem(key, String(normalizedDuration));
-      }
+      resolvedStorage.setItem(key, String(normalizedDuration));
     }
     return true;
   } catch {
@@ -192,10 +175,9 @@ export function isReticulumMessageExpiryOptionAllowed(
 }
 
 export function resolveReticulumMessageExpiryDurationMs(
-  selectedDurationMs: number | null | undefined,
+  selectedDurationMs: number | undefined,
   channelExpiryDurationMs?: number
-): number | null | undefined {
-  if (selectedDurationMs === null) return null;
+): number | undefined {
   if (selectedDurationMs === undefined) return undefined;
   return isReticulumMessageExpiryOptionAllowed(
     selectedDurationMs,
@@ -206,10 +188,9 @@ export function resolveReticulumMessageExpiryDurationMs(
 }
 
 export function buildReticulumMessageExpiryPayload(
-  selectedDurationMs: number | null | undefined,
+  selectedDurationMs: number | undefined,
   channelExpiryDurationMs?: number
 ): { expiryDurationMs?: number } {
-  if (selectedDurationMs === null) return { expiryDurationMs: 0 };
   const expiryDurationMs = resolveReticulumMessageExpiryDurationMs(
     selectedDurationMs,
     channelExpiryDurationMs

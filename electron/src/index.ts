@@ -29,7 +29,6 @@ import {
   warn as loggerWarn,
   debug as loggerDebug,
 } from './logger';
-import { parseTestMode, isSuppressedInTestMode } from './test-mode';
 import {
   ElectronCapacitorApp,
   flushMiscPersistentStore,
@@ -47,20 +46,15 @@ import {
   subscribeToAppSettingsChanges,
   setLastP2POptions,
   startDecentralizedStunAfterP2P,
-  isAllowedNodeUrl,
-  toggleDevTools,
 } from './setup';
 import { shutdownPrivateTransportSidecar } from './private-transport-runtime';
-import { viewMenu } from './hub-zoom';
 import {
   startP2PNetwork,
   DEFAULT_P2P_PORT,
   DEFAULT_API_PORT,
 } from './p2p-network';
 import { startChatManager, flushChatStore } from './chat';
-import { getReticulumChatManager } from './reticulum-chat';
-import { readAppSettings, videoTool } from './setup';
-import { VIDEO_TOOL_PREVIEW_SCHEME } from './video-tool-types';
+import { readAppSettings } from './setup';
 import {
   isReticulumSharedDaemonOwnedByAnotherLiveInstance,
   planReticulumAppQuit,
@@ -72,7 +66,6 @@ import {
   stopSharedReticulumDaemon,
 } from './reticulum-daemon';
 import { registerReticulumMeshIpcHandlers } from './reticulum-mesh';
-import { registerQortinoLlmIpcHandlers } from './qortino-llm';
 import { startReticulumForAppLaunch } from './reticulum-launch';
 import { runDevReticulumEnsureIfNeeded } from './reticulum-dev-ensure-loader';
 import {
@@ -91,7 +84,6 @@ import * as net from 'net';
 
 registerReticulumIpcHandlers();
 registerReticulumMeshIpcHandlers();
-registerQortinoLlmIpcHandlers({ isNodeUrl: isAllowedNodeUrl });
 
 function isBenignStdioWriteError(error: unknown): boolean {
   const code = (error as NodeJS.ErrnoException)?.code;
@@ -135,10 +127,7 @@ app.commandLine.appendSwitch(
   'enable-blink-features',
   Array.from(
     new Set([
-      ...app.commandLine
-        .getSwitchValue('enable-blink-features')
-        .split(',')
-        .filter(Boolean),
+      ...app.commandLine.getSwitchValue('enable-blink-features').split(',').filter(Boolean),
       'SpeakerSelection',
     ])
   ).join(',')
@@ -182,9 +171,6 @@ function delay(ms: number): Promise<void> {
 
 function requestAuthenticatedRendererLock(): void {
   if (automaticAppLockDisabled) return;
-  // Drop Q-Chat keys now: the renderer may be frozen before it gets the IPC.
-  // Its lock screen sends setLocked(false) again after unlocking.
-  getReticulumChatManager()?.setLocked(true);
   for (const window of BrowserWindow.getAllWindows()) {
     if (window.isDestroyed() || window.webContents.isDestroyed()) continue;
     window.webContents.send('system:lock-requested');
@@ -318,11 +304,6 @@ function performAppShutdown(reason: string): Promise<void> {
       stopReticulumManagers();
     } catch (error) {
       loggerError('[Reticulum] Manager shutdown failed:', error);
-    }
-    try {
-      videoTool.shutdown();
-    } catch (error) {
-      loggerError('[VideoTool] Shutdown failed:', error);
     }
     try {
       await shutdownPrivateTransportSidecar();
@@ -512,16 +493,9 @@ const trayMenuTemplate: (MenuItemConstructorOptions | MenuItem)[] = [
     },
   }),
 ];
-// View's zoom items zoom the Hub page, and every Q-App with it.
-const hubPageToZoom = () => {
-  const mainWindow = myCapacitorApp.getMainWindow();
-  return mainWindow && !mainWindow.isDestroyed()
-    ? mainWindow.webContents
-    : null;
-};
 const appMenuBarMenuTemplate: (MenuItemConstructorOptions | MenuItem)[] = [
   { role: process.platform === 'darwin' ? 'appMenu' : 'fileMenu' },
-  viewMenu(hubPageToZoom, toggleDevTools),
+  { role: 'viewMenu' },
   { role: 'editMenu' },
 ];
 
@@ -564,17 +538,6 @@ protocol.registerSchemesAsPrivileged([
   },
   {
     scheme: 'qortal-reticulum-resource',
-    privileges: {
-      standard: true,
-      secure: true,
-      supportFetchAPI: true,
-      corsEnabled: true,
-      stream: true,
-    },
-  },
-  {
-    // Home's Video publisher previews its converted files (with seeking).
-    scheme: VIDEO_TOOL_PREVIEW_SCHEME,
     privileges: {
       standard: true,
       secure: true,
@@ -660,43 +623,20 @@ async function setupMultiInstanceUserData(
 
 // Run Application
 (async () => {
-  // Decide test mode before anything touches the filesystem. A refusal is fatal:
-  // falling back to the default paths would read or write a developer's real
-  // installation, and `app-settings.json` lives in a shared path, not a
-  // per-instance one.
-  const testMode = parseTestMode({ isPackaged: app.isPackaged });
-  if ('error' in testMode && testMode.error) {
-    loggerError(`[TestMode] Refusing to start: ${testMode.error}`);
-    app.exit(1);
-    return;
-  }
-  const isTestMode = testMode.enabled === true;
-
-  if (isTestMode && testMode.enabled) {
-    // Isolate both roots: userData for databases and caches, appData because
-    // `getSharedSettingsFilePath` resolves `<appData>/qortal-hub/<file>`.
-    app.setPath('userData', testMode.profileDir);
-    app.setPath('appData', testMode.profileDir);
-    loggerLog(`[TestMode] active profile=${testMode.profileDir}`);
-  }
-
-  const instanceIndex = isTestMode ? 0 : await setupMultiInstanceUserData();
+  const instanceIndex = await setupMultiInstanceUserData();
   setAudioSurfaceHttpsInstanceIndex(instanceIndex);
   setReticulumInstanceIndex(instanceIndex);
-  if (!isTestMode) {
-    const recovery = recoverReticulumStateForAppLaunch(instanceIndex);
-    if (recovery.orphanedDaemonFound) {
-      loggerLog(
-        `[Reticulum] Startup recovery orphanedDaemonStopped=${recovery.orphanedDaemonStopped} daemonStateCleared=${recovery.daemonStateCleared}`
-      );
-    }
-    registerReticulumAppInstance(instanceIndex);
+  const recovery = recoverReticulumStateForAppLaunch(instanceIndex);
+  if (recovery.orphanedDaemonFound) {
+    loggerLog(
+      `[Reticulum] Startup recovery orphanedDaemonStopped=${recovery.orphanedDaemonStopped} daemonStateCleared=${recovery.daemonStateCleared}`
+    );
   }
+  registerReticulumAppInstance(instanceIndex);
 
   await app.whenReady();
   const initialAppSettings = await readAppSettings();
   reticulumGloballyEnabled = initialAppSettings.reticulumEnabled !== false;
-  if (isTestMode) reticulumGloballyEnabled = false;
   automaticAppLockDisabled = initialAppSettings.autoLockTimeoutMinutes === 0;
   subscribeToAppSettingsChanges((settings) => {
     automaticAppLockDisabled = settings.autoLockTimeoutMinutes === 0;
@@ -713,17 +653,6 @@ async function setupMultiInstanceUserData(
 
   // Set Content Security Policy
   setupContentSecurityPolicy(myCapacitorApp.getCustomURLScheme());
-
-  // Jobs live in memory only: whatever a previous run left is stale.
-  await videoTool.removeStaleJobs().catch((error) => {
-    loggerError('[VideoTool] Could not remove old job files:', error);
-  });
-  session.defaultSession.protocol.handle(VIDEO_TOOL_PREVIEW_SCHEME, (request) =>
-    videoTool.previewResponse(
-      request,
-      `${myCapacitorApp.getCustomURLScheme()}://-`
-    )
-  );
 
   for (const desktopAppOrigin of [
     `${capacitorRendererScheme}://-`,
@@ -819,25 +748,20 @@ async function setupMultiInstanceUserData(
     installCertificateVerification(mainWindow.webContents.session);
   }
 
-  // Test mode suppresses every side effect that would make a headless run
-  // non-deterministic or hang. The reasons live in `test-mode.ts`.
-  if (!isSuppressedInTestMode(isTestMode, 'updateChecks')) {
-    checkForUpdates();
-    setInterval(checkForUpdates, 24 * 60 * 60 * 1000);
-  }
+  // Start update checks
+  checkForUpdates();
+  setInterval(checkForUpdates, 24 * 60 * 60 * 1000);
 
-  if (!isSuppressedInTestMode(isTestMode, 'powerMonitor')) {
-    powerMonitor.on('resume', () => {
-      void recoverReticulumAfterWake('powerMonitor:resume');
-      requestAuthenticatedRendererLock();
-    });
+  powerMonitor.on('resume', () => {
+    void recoverReticulumAfterWake('powerMonitor:resume');
+    requestAuthenticatedRendererLock();
+  });
 
-    // When automatic locking is enabled, lock before sleep where the platform
-    // exposes suspend, then repeat on resume in case the renderer was frozen
-    // before it received the first IPC.
-    powerMonitor.on('suspend', requestAuthenticatedRendererLock);
-    powerMonitor.on('lock-screen', requestAuthenticatedRendererLock);
-  }
+  // When automatic locking is enabled, lock before sleep where the platform
+  // exposes suspend, then repeat on resume in case the renderer was frozen
+  // before it received the first IPC.
+  powerMonitor.on('suspend', requestAuthenticatedRendererLock);
+  powerMonitor.on('lock-screen', requestAuthenticatedRendererLock);
 })();
 
 // Set isQuitting flag before the app quits

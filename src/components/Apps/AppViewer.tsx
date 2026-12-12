@@ -7,42 +7,7 @@ import { useThemeContext } from '../Theme/ThemeContext';
 import { useTranslation } from 'react-i18next';
 import { QORTAL_PROTOCOL } from '../../constants/constants';
 import { buildPreviewUrl } from './appPreviewUrl';
-import { useAppStatusCheck } from './useAppStatusCheck';
-import {
-  buildAppRenderRoot,
-  isAppRenderSegment,
-  withHubQuery,
-} from './appRenderUrl';
-import {
-  endpointPathPart,
-  hasControlCharacter,
-  hasDotSegment,
-} from '../../utils/nodeEndpointPath';
-import { noteTabPageGone } from './tabActivity';
-import { DevToolsPanel, type DevToolsWebview } from './DevToolsPanel';
-
-// True for a tab path with "." or ".." segments (also encoded, or split by
-// characters the URL parser drops), which could take it out of the app's
-// folder: such a path is not used.
-const pathLeavesApp = (path: unknown): boolean => {
-  if (typeof path !== 'string') return true;
-  const part = endpointPathPart(path);
-  return hasControlCharacter(part) || hasDotSegment(part);
-};
-
-// What main ties a tab's guest to (electron/src/qapp-guest-policy.ts): the
-// node its pages come from, and for an address under /render/hash/ (a private
-// app, a preview) that build's own folder too. '' when it isn't a URL.
-const guestScope = (value: string): string => {
-  try {
-    const url = new URL(value);
-    if (url.pathname.startsWith('/render/hash/'))
-      return `${url.origin}${url.pathname.split('/').slice(0, 4).join('/')}`;
-    return url.origin;
-  } catch {
-    return '';
-  }
-};
+import { buildAppRenderRoot } from './appRenderUrl';
 
 type AppViewerProps = {
   app: any;
@@ -52,51 +17,14 @@ type AppViewerProps = {
 export const AppViewer = forwardRef<HTMLIFrameElement, AppViewerProps>(
   ({ app, isDevMode }, forwardedRef) => {
     const nativeViewRef = useRef<any>(null);
-    // `scope`: what main prepared this guest for (guestScope).
-    const [nativeConfig, setNativeConfig] = useState<null | {
-      partition: string;
-      preload: string;
-      scope: string;
-    }>(null);
+    const [nativeConfig, setNativeConfig] = useState<null | { partition: string; preload: string }>(null);
     const [nativeGuestActive, setNativeGuestActive] = useState(false);
     const [nativeGuestFailed, setNativeGuestFailed] = useState(false);
     const [guestPreloadDocument, setGuestPreloadDocument] = useState('');
     const [guestAttempt, setGuestAttempt] = useState(0);
-    const [prepareRound, setPrepareRound] = useState(0);
     const guestHelloRef = useRef(false);
     const preparingRef = useRef(false);
-    const preparedScopeRef = useRef<string | null>(null);
-    // The app's webview, numbered: a new one (Retry, another node, a new
-    // build) gets its DevTools anew.
-    const [shownGuest, setShownGuest] = useState<{
-      view: DevToolsWebview;
-      round: number;
-    } | null>(null);
-    const guestRoundRef = useRef(0);
-    const setNativeView = useCallback((view: DevToolsWebview | null) => {
-      nativeViewRef.current = view;
-      if (!view) {
-        setShownGuest(null);
-        return;
-      }
-      guestRoundRef.current += 1;
-      const round = guestRoundRef.current;
-      setShownGuest((current) =>
-        current?.view === view ? current : { view, round }
-      );
-    }, []);
-    const [devToolsOpen, setDevToolsOpen] = useState(false);
-    // Toggle Developer Tools with this tab on screen, or Inspect element in
-    // its app (electron/src/devtools-dock.ts).
-    useEffect(() => {
-      const tabId = app?.tabId;
-      const api = window.hubDevTools;
-      if (!tabId || !api) return;
-      return api.onRequest((request) => {
-        if (request.tabId !== tabId) return;
-        setDevToolsOpen((open) => request.action === 'open' || !open);
-      });
-    }, [app?.tabId]);
+    const preparedInitialUrlRef = useRef('');
     useImperativeHandle(forwardedRef, () => nativeViewRef.current);
     const { path, history, changeCurrentIndex, resetHistory } =
       useQortalMessageListener(
@@ -107,11 +35,7 @@ export const AppViewer = forwardRef<HTMLIFrameElement, AppViewerProps>(
         app?.identifier,
         nativeViewRef,
         nativeGuestActive,
-        guestPreloadDocument,
-        {
-          isPrivate: !!(app?.isPrivate || app?.privateAppProperties),
-          isPreview: !!app?.isPreview,
-        }
+        guestPreloadDocument
       );
 
     const [url, setUrl] = useState('');
@@ -125,15 +49,13 @@ export const AppViewer = forwardRef<HTMLIFrameElement, AppViewerProps>(
         setUrl(app?.url + `?theme=${themeMode}&lang=${currentLang}`);
         return;
       }
-      // A path with "." or ".." segments is dropped, so the tab only loads
-      // pages from this app's own folder.
-      const appPath =
-        app?.path != null && !pathLeavesApp(app.path) ? app.path : null;
+      let hasQueryParam = false;
+      if (app?.path && app.path.includes('?')) {
+        hasQueryParam = true;
+      }
+
       setUrl(
-        withHubQuery(
-          `${buildAppRenderRoot(getBaseApiReact(), app?.service, app?.name)}${appPath != null ? `/${appPath}` : ''}`,
-          `theme=${themeMode}&lang=${currentLang}&identifier=${app?.identifier != null && app?.identifier != 'null' ? app?.identifier : ''}`
-        )
+        `${buildAppRenderRoot(getBaseApiReact(), app?.service, app?.name)}${app?.path != null ? `/${app?.path}` : ''}${hasQueryParam ? '&' : '?'}theme=${themeMode}&lang=${currentLang}&identifier=${app?.identifier != null && app?.identifier != 'null' ? app?.identifier : ''}`
       );
     }, [app?.service, app?.name, app?.identifier, app?.path, app?.isPreview]);
 
@@ -153,59 +75,31 @@ export const AppViewer = forwardRef<HTMLIFrameElement, AppViewerProps>(
       return url;
     }, [url, isDevMode]);
 
-    // A private app's own resource, so main keeps its zoom apart from the
-    // publisher's other private apps (electron/src/app-zoom.ts). A string,
-    // so the owner below keeps its identity: a new owner releases the guest.
-    const privateIdentifier =
-      !isDevMode &&
-      (app?.isPrivate || app?.privateAppProperties) &&
-      typeof app?.identifier === 'string'
-        ? app.identifier
-        : '';
     const guestOwner = useMemo(
       () => ({
         tabId: String(app?.tabId ?? ''),
         name: isDevMode ? 'devapp' : String(app?.name ?? ''),
         service: isDevMode ? 'APP' : String(app?.service ?? ''),
-        ...(privateIdentifier ? { identifier: privateIdentifier } : {}),
       }),
-      [app?.tabId, app?.name, app?.service, privateIdentifier, isDevMode]
+      [app?.tabId, app?.name, app?.service, isDevMode]
     );
 
     useEffect(() => {
-      // A service or name such as ".." would not stay inside
-      // /render/<service>/<name>: such a tab loads nothing, from its start
-      // URL, a refresh or a page change.
       if (!defaultUrl || !guestOwner.tabId ||
-          !isAppRenderSegment(guestOwner.name) ||
-          !isAppRenderSegment(guestOwner.service)) return;
-      // Main lets a guest load pages only from what its tab was prepared for.
-      // A page from another node (Hub changed nodes since, and the tab
-      // reloads) or a private app's new build needs the tab prepared again,
-      // in a new webview.
-      const scope = guestScope(defaultUrl);
-      if (preparingRef.current || preparedScopeRef.current === scope) return;
+          !guestOwner.name || !guestOwner.service ||
+          preparingRef.current || preparedInitialUrlRef.current) return;
       if (!window.electronAPI?.qappGuestPrepare) {
         setNativeGuestFailed(true);
         return;
       }
       preparingRef.current = true;
-      preparedScopeRef.current = scope;
-      guestHelloRef.current = false;
-      setNativeGuestActive(false);
-      setNativeGuestFailed(false);
-      setGuestPreloadDocument('');
-      setNativeConfig(null);
-      void window.electronAPI
-        .qappGuestPrepare(guestOwner, defaultUrl, isDevMode)
-        .then((config) => setNativeConfig(config ? { ...config, scope } : null))
-        .catch(() => setNativeGuestFailed(true))
-        .finally(() => {
-          preparingRef.current = false;
-          // The tab may have moved to another node meanwhile.
-          setPrepareRound((value) => value + 1);
-        });
-    }, [defaultUrl, guestOwner, isDevMode, guestAttempt, prepareRound]);
+      preparedInitialUrlRef.current = defaultUrl;
+      void window.electronAPI.qappGuestPrepare(
+        guestOwner,
+        defaultUrl,
+        isDevMode
+      ).then(setNativeConfig).catch(() => setNativeGuestFailed(true));
+    }, [defaultUrl, guestOwner, isDevMode, guestAttempt]);
 
     const retryNativeGuest = () => {
       guestHelloRef.current = false;
@@ -214,7 +108,7 @@ export const AppViewer = forwardRef<HTMLIFrameElement, AppViewerProps>(
       setGuestPreloadDocument('');
       if (!nativeConfig) {
         preparingRef.current = false;
-        preparedScopeRef.current = null;
+        preparedInitialUrlRef.current = '';
         setGuestAttempt((value) => value + 1);
       }
     };
@@ -224,9 +118,7 @@ export const AppViewer = forwardRef<HTMLIFrameElement, AppViewerProps>(
     }, [guestOwner]);
 
     // Failure removes the webview; Retry mounts a new element with the same
-    // config and URL, and a new prepare (another node, a private app's new
-    // build) a new element with a new config, so reinstall the listeners and
-    // src after any of these.
+    // config and URL, so reinstall the listeners and src after either change.
     useLayoutEffect(() => {
       const view = nativeViewRef.current;
       if (nativeGuestFailed || !nativeConfig || !view) return;
@@ -249,14 +141,9 @@ export const AppViewer = forwardRef<HTMLIFrameElement, AppViewerProps>(
         if (event.isMainFrame && event.errorCode !== -3)
           setNativeGuestFailed(true);
       };
-      // A new page starts with no file being saved (tabActivity.ts).
-      const newPage = (event) => {
-        if (event.target === view) noteTabPageGone(guestOwner.tabId);
-      };
       view.addEventListener('ipc-message', preloadHello);
       view.addEventListener('render-process-gone', guestGone);
       view.addEventListener('did-fail-load', loadFailed);
-      view.addEventListener('did-navigate', newPage);
       const attachTimer = setTimeout(() => {
         if (!guestHelloRef.current) setNativeGuestFailed(true);
       }, 10_000);
@@ -268,29 +155,13 @@ export const AppViewer = forwardRef<HTMLIFrameElement, AppViewerProps>(
         view.removeEventListener('ipc-message', preloadHello);
         view.removeEventListener('render-process-gone', guestGone);
         view.removeEventListener('did-fail-load', loadFailed);
-        view.removeEventListener('did-navigate', newPage);
       };
     }, [nativeConfig, guestOwner, defaultUrl, nativeGuestFailed]);
-
-    // The app's saves go with its webview: when it fails, sleeps or closes.
-    useEffect(() => {
-      if (nativeGuestFailed) noteTabPageGone(guestOwner.tabId);
-    }, [guestOwner.tabId, nativeGuestFailed]);
-    useEffect(
-      () => () => noteTabPageGone(guestOwner.tabId),
-      [guestOwner.tabId]
-    );
 
     useEffect(() => {
       if (nativeGuestActive && guestPreloadDocument)
         nativeViewRef.current?.send('qapp:ready', guestPreloadDocument);
     }, [nativeGuestActive, guestPreloadDocument]);
-
-    useAppStatusCheck(
-      app,
-      nativeGuestActive ? guestPreloadDocument : '',
-      isDevMode
-    );
 
     const postToApp = useCallback((message) => {
       if (nativeGuestActive) nativeViewRef.current?.send('qapp:event', message);
@@ -321,15 +192,7 @@ export const AppViewer = forwardRef<HTMLIFrameElement, AppViewerProps>(
           );
           return;
         }
-        // A page path with "." or ".." segments reloads the app's root page
-        // instead, so the tab stays inside the app's own folder.
-        const pagePath = path != null && !pathLeavesApp(path) ? path : '';
-        // Core reports the page with its fragment (`/page#top`, or a hash
-        // router's `/#/search?q=a`), so Hub's parameters go before it.
-        const constructUrl = withHubQuery(
-          `${buildAppRenderRoot(getBaseApiReact(), app?.service, app?.name)}${pagePath}`,
-          `theme=${themeMode}&lang=${currentLang}&identifier=${app?.identifier != null ? app?.identifier : ''}&time=${Date.now()}`
-        );
+        const constructUrl = `${buildAppRenderRoot(getBaseApiReact(), app?.service, app?.name)}${path != null ? path : ''}?theme=${themeMode}&lang=${currentLang}&identifier=${app?.identifier != null ? app?.identifier : ''}&time=${new Date().getMilliseconds()}`;
         setUrl(constructUrl);
       }
     };
@@ -467,15 +330,7 @@ export const AppViewer = forwardRef<HTMLIFrameElement, AppViewerProps>(
       try {
         await waitForNativeNavigation(previousPath, 1000);
       } catch {
-        // A page path with "." or ".." segments is not loaded: the tab stays
-        // on the page it shows.
-        if (pathLeavesApp(previousPath ?? '')) return;
-        setUrl(
-          withHubQuery(
-            `${buildAppRenderRoot(getBaseApiReact(), app?.service, app?.name)}${previousPath ?? ''}`,
-            `theme=${themeMode}&lang=${currentLang}&identifier=${app?.identifier ?? ''}&time=${Date.now()}&isManualNavigation=false`
-          )
-        );
+        setUrl(`${buildAppRenderRoot(getBaseApiReact(), app?.service, app?.name)}${previousPath ?? ''}?theme=${themeMode}&lang=${currentLang}&identifier=${app?.identifier ?? ''}&time=${Date.now()}&isManualNavigation=false`);
       }
     };
 
@@ -498,19 +353,11 @@ export const AppViewer = forwardRef<HTMLIFrameElement, AppViewerProps>(
     const navigateToPathFunc = useCallback(
       async (e) => {
         const { path: targetPath = '' } = e.detail;
-        // A path with "." or ".." segments is ignored: the tab stays on the
-        // page it shows.
-        if (pathLeavesApp(targetPath)) return;
         try {
           await waitForNativeNavigation(targetPath, 1000);
         } catch {
-          // Hub's parameters go after the page's own query, before its
-          // fragment: `search?q=hello` keeps q as it was asked for.
           setUrl(
-            withHubQuery(
-              `${buildAppRenderRoot(getBaseApiReact(), app?.service, app?.name)}/${targetPath}`,
-              `theme=${themeMode}&lang=${currentLang}&identifier=${app?.identifier != null && app?.identifier != 'null' ? app?.identifier : ''}&time=${Date.now()}&isManualNavigation=false`
-            )
+            `${buildAppRenderRoot(getBaseApiReact(), app?.service, app?.name)}/${targetPath}?theme=${themeMode}&lang=${currentLang}&identifier=${app?.identifier != null && app?.identifier != 'null' ? app?.identifier : ''}&time=${new Date().getMilliseconds()}&isManualNavigation=false`
           );
         }
       },
@@ -533,8 +380,7 @@ export const AppViewer = forwardRef<HTMLIFrameElement, AppViewerProps>(
       <Box
         sx={{
           display: 'flex',
-          // The app, and its DevTools at its right when they show.
-          flexDirection: 'row',
+          flexDirection: 'column',
           height: '100%',
           minHeight: 0,
           overflow: 'hidden',
@@ -543,10 +389,8 @@ export const AppViewer = forwardRef<HTMLIFrameElement, AppViewerProps>(
           width: '100%',
         }}
       >
-        {nativeConfig &&
-        nativeConfig.scope === guestScope(defaultUrl) &&
-        !nativeGuestFailed ? createElement('webview' as any, {
-            ref: setNativeView,
+        {nativeConfig && !nativeGuestFailed ? createElement('webview' as any, {
+            ref: nativeViewRef,
             partition: nativeConfig.partition,
             preload: nativeConfig.preload,
             webpreferences: 'contextIsolation=yes,nodeIntegration=no,sandbox=yes,webviewTag=no',
@@ -558,7 +402,6 @@ export const AppViewer = forwardRef<HTMLIFrameElement, AppViewerProps>(
               flex: '1 1 auto',
               height: '100%',
               minHeight: 0,
-              minWidth: 0,
               width: '100%',
             },
           }) : nativeGuestFailed ? (
@@ -569,13 +412,6 @@ export const AppViewer = forwardRef<HTMLIFrameElement, AppViewerProps>(
               </Button>
             </Box>
           ) : null}
-        {devToolsOpen && shownGuest ? (
-          <DevToolsPanel
-            key={shownGuest.round}
-            guest={shownGuest.view}
-            onClose={() => setDevToolsOpen(false)}
-          />
-        ) : null}
       </Box>
     );
   }

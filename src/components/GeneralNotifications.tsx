@@ -42,19 +42,20 @@ import {
   setNotificationOsPushDisabled,
   setPermission,
 } from '../qortal/qortal-requests';
-import { openQortalLink } from '../utils/qortalLink/openQortalLink';
+import { extractComponents } from './Chat/MessageDisplay';
 import {
   executeEvent,
   subscribeToEvent,
   unsubscribeFromEvent,
 } from '../utils/events';
-import { openQChatTab } from '../utils/openQChatTab';
-import { setPendingNotificationNav } from '../utils/notificationClickBuffer';
 import { formatDate } from '../utils/time';
-import { QCHAT_MENTION_NOTIFICATION_APP_NAME } from '../utils/qChatMentionNotifications';
-import { isGroupAccessNotification } from '../utils/groupAccessNotifications';
+import {
+  getQChatMentionNotificationsEnabled,
+  QCHAT_MENTION_NOTIFICATION_APP_NAME,
+  QCHAT_MENTION_NOTIFICATIONS_UPDATED_EVENT,
+  setQChatMentionNotificationsEnabled,
+} from '../utils/qChatMentionNotifications';
 import { ReticulumUnreadCountBadge } from './common/ReticulumUnreadCountBadge';
-import { GroupKeyWaitingAvatars } from './Group/GroupKeyWaitingMembers';
 
 const RESOURCE_EVENT = 'RESOURCE_PUBLISHED';
 
@@ -68,10 +69,6 @@ const isReticulumDmMissedCallNotification = (notification) =>
 const isReticulumCalendarNotification = (notification) =>
   notification?.data?.reticulumCalendarReminder === true;
 
-/**
- * Join requests and members waiting for the group key (admins), and group
- * invites and accepted requests to join (the account invited).
- */
 function toTimestampMs(value) {
   if (value == null || typeof value !== 'number') return null;
   return value < 1e12 ? value * 1000 : value;
@@ -113,6 +110,7 @@ export const GeneralNotifications = ({
   const [osPushDisabledMap, setOsPushDisabledMap] = useState<
     Record<string, boolean>
   >({});
+  const [qChatMentionsEnabled, setQChatMentionsEnabled] = useState(true);
   const reticulumEnabled = useAtomValue(reticulumEnabledAtom);
   const notifications = useAtomValue(paymentNotificationsAtom);
   const setNotifications = useSetAtom(paymentNotificationsAtom);
@@ -125,6 +123,21 @@ export const GeneralNotifications = ({
   const theme = useTheme();
   const isDarkMode = theme.palette.mode === 'dark';
   const { t, i18n } = useTranslation(['core']);
+
+  useEffect(() => {
+    const handler = (event: CustomEvent<{ enabled?: boolean }>) => {
+      setQChatMentionsEnabled(event.detail?.enabled === true);
+    };
+    subscribeToEvent(
+      QCHAT_MENTION_NOTIFICATIONS_UPDATED_EVENT,
+      handler as EventListener
+    );
+    return () =>
+      unsubscribeFromEvent(
+        QCHAT_MENTION_NOTIFICATIONS_UPDATED_EVENT,
+        handler as EventListener
+      );
+  }, []);
 
   useEffect(() => {
     const handler = (event) => {
@@ -143,7 +156,6 @@ export const GeneralNotifications = ({
       (notifications ?? []).filter(
         (item) =>
           item?.event === RESOURCE_EVENT ||
-          isGroupAccessNotification(item) ||
           (reticulumEnabled &&
             (isQChatMentionNotification(item) ||
               isReticulumDmMissedCallNotification(item) ||
@@ -183,14 +195,16 @@ export const GeneralNotifications = ({
     Promise.all([
       getAppsWithNotificationPermission(),
       getNotificationOsPushDisabledMap(),
+      getQChatMentionNotificationsEnabled(),
     ])
-      .then(([apps, disabledMap]) => {
+      .then(([apps, disabledMap, mentionsEnabled]) => {
         setSettingsApps(
           apps.filter(
             (appName) => appName !== QCHAT_MENTION_NOTIFICATION_APP_NAME
           )
         );
         setOsPushDisabledMap(disabledMap || {});
+        setQChatMentionsEnabled(mentionsEnabled);
       })
       .finally(() => setSettingsLoading(false));
   };
@@ -379,7 +393,6 @@ export const GeneralNotifications = ({
               isReticulumDmMissedCallNotification(notification);
             const isCalendarReminder =
               isReticulumCalendarNotification(notification);
-            const isGroupAccess = isGroupAccessNotification(notification);
             const timestamp = getNotificationTimestamp(notification);
             const unseen =
               timestamp != null &&
@@ -409,8 +422,6 @@ export const GeneralNotifications = ({
                       )
                     );
                     setAnchorEl(null);
-                    setPendingNotificationNav({ eventName: 'openGroupMessage', detail: { channelId: notification?.data?.channelId, eventId: notification?.data?.eventId, from: notification?.data?.groupId } });
-                    openQChatTab();
                     executeEvent('openGroupMessage', {
                       channelId: notification?.data?.channelId,
                       eventId: notification?.data?.eventId,
@@ -427,8 +438,6 @@ export const GeneralNotifications = ({
                       )
                     );
                     setAnchorEl(null);
-                    setPendingNotificationNav({ eventName: 'openDirectMessageInternal', detail: { address: notification?.data?.from, name: notification?.data?.name } });
-                    openQChatTab();
                     executeEvent('openDirectMessageInternal', {
                       address: notification?.data?.from,
                       name: notification?.data?.name,
@@ -443,8 +452,6 @@ export const GeneralNotifications = ({
                       )
                     );
                     setAnchorEl(null);
-                    setPendingNotificationNav({ eventName: 'openGroupMessage', detail: { from: notification?.data?.groupId, eventId: notification?.data?.eventId, occurrenceStart: notification?.data?.occurrenceStart, timezone: notification?.data?.timezone, openCalendar: true } });
-                    openQChatTab();
                     executeEvent('openGroupMessage', {
                       from: notification?.data?.groupId,
                       eventId: notification?.data?.eventId,
@@ -454,41 +461,16 @@ export const GeneralNotifications = ({
                     });
                     return;
                   }
-                  if (isGroupAccess) {
-                    // Opened from the bell: seen, also after a restart.
-                    if (hasNewNotifications) setLastSeenTimestamp(Date.now());
-                    setNotifications((current) =>
-                      current.filter(
-                        (item) =>
-                          item?.notificationId !== notification?.notificationId
-                      )
-                    );
-                    setAnchorEl(null);
-                    // An invite opens Hub's invites, where it is taken up.
-                    const detail =
-                      notification?.data?.qChatGroupInvite === true
-                        ? { openInvites: true }
-                        : {
-                            from: notification?.data?.groupId,
-                            ...(notification?.data?.qChatJoinRequest === true
-                              ? { openJoinRequests: true }
-                              : {}),
-                          };
-                    setPendingNotificationNav({
-                      eventName: 'openGroupMessage',
-                      detail,
-                    });
-                    openQChatTab();
-                    executeEvent('openGroupMessage', detail);
-                    return;
-                  }
                   if (hasNewNotifications) setLastSeenTimestamp(Date.now());
                   setAnchorEl(null);
                   const link = notification?.link;
                   if (!link) return;
-                  // Any kind of qortal:// link; an app that is open shows
-                  // the link's page.
-                  void openQortalLink(link, { navigateIfAlreadyOpen: true });
+                  const data = extractComponents(link);
+                  if (!data) return;
+                  executeEvent('addTab', {
+                    data: { ...data, navigateIfAlreadyOpen: true },
+                  });
+                  executeEvent('open-apps-mode', {});
                 }}
                 sx={{
                   borderRadius: '12px',
@@ -525,52 +507,44 @@ export const GeneralNotifications = ({
                     p: 1.35,
                   }}
                 >
-                  {Array.isArray(notification?.data?.keyWaitingMembers) &&
-                  notification.data.keyWaitingMembers.length > 0 ? (
-                    // Who waits for the group key: their pictures.
-                    <GroupKeyWaitingAvatars
-                      members={notification.data.keyWaitingMembers}
-                    />
-                  ) : (
-                    <Avatar
-                      alt={
-                        isQChatMention || isGroupAccess
-                          ? notification?.data?.groupName
-                          : notification?.appName || 'App'
-                      }
-                      src={
-                        isQChatMention || isGroupAccess
-                          ? undefined
-                          : `${getBaseApiReact()}${
-                              notification?.image ||
-                              `/arbitrary/THUMBNAIL/${encodeURIComponent(notification?.appName || 'Q-Mail')}/qortal_avatar?async=true`
-                            }`
-                      }
-                      sx={{
-                        bgcolor: isDarkMode
-                          ? alpha('#FFFFFF', 0.06)
-                          : alpha(theme.palette.primary.main, 0.08),
-                        height: 34,
-                        width: 34,
-                        '& img': { objectFit: 'contain' },
-                      }}
-                    >
-                      {isQMail ? (
-                        <MailOutlineIcon
-                          sx={{
-                            color: theme.palette.primary.main,
-                            fontSize: 18,
-                          }}
-                        />
-                      ) : (
-                        <img
-                          alt="app-icon"
-                          src={LogoSelected}
-                          style={{ height: 'auto', width: 20 }}
-                        />
-                      )}
-                    </Avatar>
-                  )}
+                  <Avatar
+                    alt={
+                      isQChatMention
+                        ? notification?.data?.groupName
+                        : notification?.appName || 'App'
+                    }
+                    src={
+                      isQChatMention
+                        ? undefined
+                        : `${getBaseApiReact()}${
+                            notification?.image ||
+                            `/arbitrary/THUMBNAIL/${notification?.appName || 'Q-Mail'}/qortal_avatar?async=true`
+                          }`
+                    }
+                    sx={{
+                      bgcolor: isDarkMode
+                        ? alpha('#FFFFFF', 0.06)
+                        : alpha(theme.palette.primary.main, 0.08),
+                      height: 34,
+                      width: 34,
+                      '& img': { objectFit: 'contain' },
+                    }}
+                  >
+                    {isQMail ? (
+                      <MailOutlineIcon
+                        sx={{
+                          color: theme.palette.primary.main,
+                          fontSize: 18,
+                        }}
+                      />
+                    ) : (
+                      <img
+                        alt="app-icon"
+                        src={LogoSelected}
+                        style={{ height: 'auto', width: 20 }}
+                      />
+                    )}
+                  </Avatar>
                   <Box sx={{ minWidth: 0 }}>
                     <Box
                       sx={{
@@ -587,7 +561,7 @@ export const GeneralNotifications = ({
                           fontWeight: 650,
                         }}
                       >
-                        {isQChatMention || isGroupAccess
+                        {isQChatMention
                           ? notification?.data?.groupName
                           : notification?.appName || 'Q-App'}
                       </Typography>
@@ -786,13 +760,105 @@ export const GeneralNotifications = ({
                 {t('message.generic.loading', { defaultValue: 'Loading...' })}
               </Typography>
             ) : settingsSection === 'hub' ? (
-              <Typography
-                sx={{ color: alpha(theme.palette.text.secondary, 0.82) }}
-              >
-                {t('message.generic.no_notification_apps', {
-                  defaultValue: 'No Q-Apps have notification permission yet.',
-                })}
-              </Typography>
+              reticulumEnabled ? (
+                <Box
+                  sx={{
+                    alignItems: 'center',
+                    backgroundColor: isDarkMode
+                      ? alpha('#FFFFFF', 0.026)
+                      : theme.palette.action.hover,
+                    border: `1px solid ${
+                      isDarkMode
+                        ? alpha('#A9BCD8', 0.12)
+                        : theme.palette.divider
+                    }`,
+                    borderRadius: '14px',
+                    display: 'flex',
+                    gap: 2,
+                    justifyContent: 'space-between',
+                    px: 1.7,
+                    py: 1.55,
+                  }}
+                >
+                  <Box sx={{ alignItems: 'center', display: 'flex', gap: 1.2 }}>
+                    <Box
+                      sx={{
+                        alignItems: 'center',
+                        backgroundColor: alpha(
+                          theme.palette.primary.main,
+                          0.12
+                        ),
+                        border: `1px solid ${alpha(theme.palette.primary.main, 0.22)}`,
+                        borderRadius: '10px',
+                        display: 'inline-flex',
+                        height: 34,
+                        justifyContent: 'center',
+                        overflow: 'hidden',
+                        width: 34,
+                      }}
+                    >
+                      <Box
+                        alt="Q-Chat"
+                        component="img"
+                        src={LogoSelected}
+                        sx={{ height: 24, width: 24 }}
+                      />
+                    </Box>
+                    <Box sx={{ minWidth: 0 }}>
+                      <Typography
+                        sx={{
+                          color: theme.palette.text.primary,
+                          fontSize: '0.92rem',
+                          fontWeight: 600,
+                        }}
+                      >
+                        Q-Chat
+                      </Typography>
+                      <Typography
+                        sx={{
+                          color: alpha(theme.palette.text.secondary, 0.76),
+                          fontSize: '0.76rem',
+                          lineHeight: 1.45,
+                          mt: 0.3,
+                        }}
+                      >
+                        Show Reticulum mention alerts in the Hub and on your
+                        desktop.
+                      </Typography>
+                    </Box>
+                  </Box>
+                  <Box sx={{ alignItems: 'center', display: 'flex', gap: 1.2 }}>
+                    <Typography
+                      sx={{
+                        color: alpha(theme.palette.text.secondary, 0.82),
+                        fontSize: '0.78rem',
+                        fontWeight: 500,
+                      }}
+                    >
+                      Mentions
+                    </Typography>
+                    <Switch
+                      checked={qChatMentionsEnabled}
+                      inputProps={{
+                        'aria-label': 'Q-Chat mention notifications',
+                      }}
+                      onChange={(_, checked) => {
+                        setQChatMentionsEnabled(checked);
+                        void setQChatMentionNotificationsEnabled(checked).catch(
+                          () => setQChatMentionsEnabled(!checked)
+                        );
+                      }}
+                      size="small"
+                    />
+                  </Box>
+                </Box>
+              ) : (
+                <Typography
+                  sx={{ color: alpha(theme.palette.text.secondary, 0.82) }}
+                >
+                  No Hub notification settings are available.
+                </Typography>
+              )
             ) : (
               <>
                 {settingsApps.length === 0 ? (
