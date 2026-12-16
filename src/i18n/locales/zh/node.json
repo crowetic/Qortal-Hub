@@ -500,6 +500,11 @@
     "010": "错误：无法下载或安装 Core"
   },
   "more": "更多选项",
+  "network_badge": {
+    "mismatch": "网络不匹配",
+    "testnet": "测试网",
+    "unverified": "检查 Core"
+  },
   "NotFullyStarted": {
     "descNotReady": "Qortal Core 尚未完全启动。请稍候。",
     "descReady": "一切准备就绪",

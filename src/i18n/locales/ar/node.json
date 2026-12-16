@@ -500,6 +500,11 @@
     "010": "خطأ: تعذر تنزيل أو تثبيت النواة"
   },
   "more": "خيارات إضافية",
+  "network_badge": {
+    "mismatch": "شبكة غير صحيحة",
+    "testnet": "شبكة الاختبار",
+    "unverified": "تحقق من Core"
+  },
   "NotFullyStarted": {
     "descNotReady": "Qortal Core لم يبدأ بالكامل بعد. الرجاء الانتظار.",
     "descReady": "كل شيء جاهز للمتابعة",

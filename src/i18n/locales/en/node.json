@@ -500,6 +500,11 @@
     "010": "error: unable to download or install the Core"
   },
   "more": "more options",
+  "network_badge": {
+    "mismatch": "Wrong network",
+    "testnet": "Testnet",
+    "unverified": "Check Core"
+  },
   "NotFullyStarted": {
     "descNotReady": "The Qortal Core has yet to be fully started. Please wait.",
     "descReady": "All ready to continue",

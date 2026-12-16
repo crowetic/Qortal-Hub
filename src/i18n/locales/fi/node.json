@@ -500,6 +500,11 @@
     "010": "virhe: Corea ei voida ladata tai asentaa"
   },
   "more": "lisää vaihtoehtoja",
+  "network_badge": {
+    "mismatch": "Väärä verkko",
+    "testnet": "Testiverkko",
+    "unverified": "Tarkista Core"
+  },
   "NotFullyStarted": {
     "descNotReady": "Qortal Core ei ole vielä täysin käynnistynyt. Odota hetki.",
     "descReady": "Kaikki valmista jatkamiseen",

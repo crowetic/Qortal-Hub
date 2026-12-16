@@ -26,6 +26,7 @@ import { WalletIcon } from '../../assets/Icons/WalletIcon';
 import { coreInfoSurfaceSx } from './coreInfoSurface';
 import { NodeStateLogo } from './NodeStateLogo';
 import { PlacedAsItGrows, type PopperInstance } from './PlacedAsItGrows';
+import { useCoreNetwork } from './useCoreNetwork';
 import { useNodeState } from './nodeState';
 import {
   nodeManagerOpenAtom,
@@ -146,6 +147,9 @@ export function CustomTitleBar(props?: {
   const platform = usePlatform();
   const [isMaximized, setIsMaximized] = useState(false);
   const nodeState = useNodeState();
+  const { badge, label } = useCoreNetwork();
+  const networkColor =
+    badge === 'testnet' ? theme.palette.warning : theme.palette.error;
   const isNodeManagerOpen = useAtomValue(nodeManagerOpenAtom);
   // Signed in, in the main window: the title shows the node's information
   // on hover, and opens the Node Manager.
@@ -420,6 +424,26 @@ export function CustomTitleBar(props?: {
       >
         Qortal Hub
       </Typography>
+      {label && (
+        <Box
+          component="span"
+          role="status"
+          sx={{
+            ml: 0.5,
+            px: 0.875,
+            borderRadius: 1,
+            fontSize: 11,
+            fontWeight: 800,
+            lineHeight: '18px',
+            letterSpacing: '0.045em',
+            whiteSpace: 'nowrap',
+            bgcolor: networkColor.main,
+            color: networkColor.contrastText,
+          }}
+        >
+          {label}
+        </Box>
+      )}
     </>
   );
 
@@ -559,7 +583,7 @@ export function CustomTitleBar(props?: {
         position: 'relative',
         alignItems: 'center',
         borderBottom: '1px solid',
-        borderColor,
+        borderColor: badge ? networkColor.main : borderColor,
         backgroundColor: bg,
         boxShadow: toolbarShadow,
         display: 'flex',

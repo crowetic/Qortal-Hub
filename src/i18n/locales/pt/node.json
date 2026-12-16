@@ -500,6 +500,11 @@
     "010": "erro: não foi possível baixar ou instalar o core"
   },
   "more": "mais opções",
+  "network_badge": {
+    "mismatch": "Rede incorreta",
+    "testnet": "Rede de teste",
+    "unverified": "Verificar Core"
+  },
   "NotFullyStarted": {
     "descNotReady": "Qortal Core ainda não foi totalmente iniciado. Por favor, aguarde.",
     "descReady": "Tudo pronto para continuar",

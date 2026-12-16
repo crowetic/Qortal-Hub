@@ -500,6 +500,11 @@
     "010": "エラー：Core をダウンロードまたはインストールできません"
   },
   "more": "その他のオプション",
+  "network_badge": {
+    "mismatch": "ネットワーク不一致",
+    "testnet": "テストネット",
+    "unverified": "Core を確認"
+  },
   "NotFullyStarted": {
     "descNotReady": "Qortal Core はまだ完全に起動していません。しばらくお待ちください。",
     "descReady": "続行する準備ができています",

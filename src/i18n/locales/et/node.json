@@ -500,6 +500,11 @@
     "010": "viga: Core'i ei õnnestu alla laadida ega paigaldada"
   },
   "more": "rohkem valikuid",
+  "network_badge": {
+    "mismatch": "Vale võrk",
+    "testnet": "Testvõrk",
+    "unverified": "Kontrolli Core’i"
+  },
   "NotFullyStarted": {
     "descNotReady": "Qortal Core pole veel täielikult käivitatud. Palun oodake.",
     "descReady": "Kõik on valmis jätkamiseks",
