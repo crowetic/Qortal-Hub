@@ -1,3 +1,4 @@
+import { TRADING_TESTNET } from '../../../electron/src/trading-network';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Box,
@@ -524,46 +525,48 @@ export function ConnectionModeModal({
               </Box>
             </ButtonBase>
 
-            <ButtonBase
-              onClick={() => setSelectedMode('public')}
-              sx={modeRowSx(theme, selectedMode === 'public')}
-            >
-              <Box sx={modeRadioSx(theme, selectedMode === 'public')}>
-                <Box
-                  component="span"
-                  sx={modeRadioDotSx(theme, selectedMode === 'public')}
+            {!TRADING_TESTNET && (
+              <ButtonBase
+                onClick={() => setSelectedMode('public')}
+                sx={modeRowSx(theme, selectedMode === 'public')}
+              >
+                <Box sx={modeRadioSx(theme, selectedMode === 'public')}>
+                  <Box
+                    component="span"
+                    sx={modeRadioDotSx(theme, selectedMode === 'public')}
+                  />
+                </Box>
+                <CloudRoundedIcon
+                  sx={{ color: '#9f75ff', fontSize: 30, flexShrink: 0 }}
                 />
-              </Box>
-              <CloudRoundedIcon
-                sx={{ color: '#9f75ff', fontSize: 30, flexShrink: 0 }}
-              />
-              <Box sx={{ flex: 1, minWidth: 0, textAlign: 'left' }}>
-                <Typography sx={modeTitleSx(theme)}>
-                  {t('auth:connection_mode.public_title')}
-                </Typography>
-                <Typography sx={{ ...modeCopySx(theme), mt: 0.75 }}>
-                  {t('auth:connection_mode.public_quick')}
-                </Typography>
-                <Typography sx={modeCopySx(theme)}>
-                  {t('auth:connection_mode.public_limited_decentralization')}
-                </Typography>
-                <Typography sx={modeCopySx(theme)}>
-                  {t('auth:connection_mode.public_shared_infrastructure')}
-                </Typography>
-              </Box>
-              <ChevronRightRoundedIcon
-                sx={{
-                  color:
-                    theme.palette.mode === 'dark'
-                      ? 'rgba(214,221,233,0.7)'
-                      : alpha(theme.palette.text.primary, 0.45),
-                  fontSize: 25,
-                  flexShrink: 0,
-                }}
-              />
-            </ButtonBase>
+                <Box sx={{ flex: 1, minWidth: 0, textAlign: 'left' }}>
+                  <Typography sx={modeTitleSx(theme)}>
+                    {t('auth:connection_mode.public_title')}
+                  </Typography>
+                  <Typography sx={{ ...modeCopySx(theme), mt: 0.75 }}>
+                    {t('auth:connection_mode.public_quick')}
+                  </Typography>
+                  <Typography sx={modeCopySx(theme)}>
+                    {t('auth:connection_mode.public_limited_decentralization')}
+                  </Typography>
+                  <Typography sx={modeCopySx(theme)}>
+                    {t('auth:connection_mode.public_shared_infrastructure')}
+                  </Typography>
+                </Box>
+                <ChevronRightRoundedIcon
+                  sx={{
+                    color:
+                      theme.palette.mode === 'dark'
+                        ? 'rgba(214,221,233,0.7)'
+                        : alpha(theme.palette.text.primary, 0.45),
+                    fontSize: 25,
+                    flexShrink: 0,
+                  }}
+                />
+              </ButtonBase>
+            )}
 
-            <Box sx={{ mt: 1.5 }}>
+            <Box hidden={TRADING_TESTNET} sx={{ mt: 1.5 }}>
               <Box sx={sectionDividerSx(theme)} />
               <Box
                 sx={{
@@ -763,6 +766,7 @@ export function ConnectionModeModal({
 
           <Box sx={modalFooterSx(theme)}>
             <Link
+              hidden={TRADING_TESTNET}
               component="button"
               onClick={openAddCustomNode}
               sx={manualNodeLinkSx(theme)}

@@ -164,7 +164,11 @@ echo "Building image ${IMAGE_NAME} (${CONTAINER_PLATFORM}, Debian 11 bullseye)â€
 # Avoid Docker Desktop's shared filesystem for npm, compilation, packaging
 # and cleanup. Only tracked working-tree files enter the private workspace.
 cd "$REPO_ROOT"
-mkdir -p electron/dist
+output=electron/dist
+if [[ "${QORTAL_TRADING_TESTNET:-0}" == 1 ]]; then
+  output=electron/dist/trading-testnet
+fi
+mkdir -p "$output"
 stage="$(mktemp -d electron/dist/.linux-build.XXXXXXXX)"
 trap 'rm -rf -- "$stage"' EXIT
 echo "Running ${BUILD_ARCH} ${PROFILE_LABEL} build ($cpus CPUs, $memory memory limit)â€¦"
@@ -172,6 +176,7 @@ git ls-files -z | tar --no-recursion -cf - --null -T - |
   "${CTR[@]}" run --rm --init -i --cpus="$cpus" --memory="$memory" --memory-swap="$memory" \
     --platform "${CONTAINER_PLATFORM}" \
     -e "GOMAXPROCS=$cpus" \
+    -e "QORTAL_TRADING_TESTNET=${QORTAL_TRADING_TESTNET:-0}" \
     -e "QORTAL_LINUX_DOCKER_ARCH=${BUILD_ARCH}" \
     -e "QORTAL_LINUX_DOCKER_PROFILE=${BUILD_PROFILE}" \
     -e "QORTAL_DESKTOP_SOURCE_BRANCH=${SOURCE_BRANCH:-detached}" \
@@ -197,6 +202,9 @@ const fs = require('node:fs');
 const [stage, app, commit, arch] = process.argv.slice(2);
 const receipt = JSON.parse(fs.readFileSync(stage + '/desktop-build.json'));
 const hash = require('node:crypto').createHash('sha256');
+if (process.env.QORTAL_TRADING_TESTNET === '1' &&
+    (receipt.tradingTestnet !== true || receipt.source.dirty !== false))
+  throw new Error('Expected a clean trading testnet build');
 if (receipt.source.commit !== commit || receipt.platform !== 'linux-' + arch ||
     receipt.artifact.file !== app || !fs.lstatSync(stage + '/' + app).isFile())
   throw new Error('Unexpected Docker build receipt');
@@ -218,5 +226,5 @@ for file in "${outputs[@]}"; do
     exit 65
   }
 done
-for file in "${outputs[@]}"; do mv -fT "$stage/$file" "electron/dist/$file"; done
-echo "Done. Outputs are under ${REPO_ROOT}/electron/dist/"
+for file in "${outputs[@]}"; do mv -fT "$stage/$file" "$output/$file"; done
+echo "Done. Outputs are under ${REPO_ROOT}/${output}/"

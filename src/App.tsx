@@ -1,3 +1,4 @@
+import { TRADING_TESTNET } from '../electron/src/trading-network';
 import {
   useCallback,
   useEffect,
@@ -120,6 +121,7 @@ import { BackupWalletModal } from './components/Auth/BackupWalletModal.tsx';
 import { useAtom, useSetAtom } from 'jotai';
 import {
   HTTP_LOCALHOST_12391,
+  DEFAULT_NODE_URL,
   HTTPS_EXT_NODE_QORTAL_LINK,
   isLocalNodeUrl,
   TIME_SECONDS_10_IN_MILLISECONDS,
@@ -706,7 +708,7 @@ function App() {
             setSelectedNode(response);
           } else {
             const payload = {
-              url: HTTPS_EXT_NODE_QORTAL_LINK,
+              url: DEFAULT_NODE_URL,
               apikey: '',
             };
             handleSetGlobalApikey(payload);
@@ -1538,6 +1540,7 @@ function App() {
   }, [ensureGeneratedSeedphrase]);
 
   const isPublicNodeReachable = useCallback(async () => {
+    if (TRADING_TESTNET) return false;
     try {
       const response = await fetch(
         `${HTTPS_EXT_NODE_QORTAL_LINK}/admin/status`
@@ -1565,13 +1568,22 @@ function App() {
   }, []);
 
   const prepareNodeForHubEntry = useCallback(async () => {
-    const selectedUrl = selectedNode?.url || HTTPS_EXT_NODE_QORTAL_LINK;
-    const usingDefaultPublic = selectedUrl === HTTPS_EXT_NODE_QORTAL_LINK;
+    const selectedUrl = selectedNode?.url || DEFAULT_NODE_URL;
+    const usingDefaultPublic =
+      !TRADING_TESTNET && selectedUrl === HTTPS_EXT_NODE_QORTAL_LINK;
     const blockedEntry = {
       canEnter: false,
       shouldOpenCoreSetupAfterEntry: false,
     };
 
+    if (
+      TRADING_TESTNET &&
+      (!isLocalNodeUrl(selectedUrl) ||
+        !(await window.coreSetup?.isCoreRunning()))
+    ) {
+      setOpenCoreSetup(true);
+      return blockedEntry;
+    }
     if (usingDefaultPublic) {
       if (!(await isPublicNodeReachable())) {
         setPublicNodeUnavailable(true);
@@ -1590,7 +1602,7 @@ function App() {
       if (await isPublicNodeReachable()) {
         setPublicNodeUnavailable(false);
         await handleSaveNodeInfo({
-          url: HTTPS_EXT_NODE_QORTAL_LINK,
+          url: DEFAULT_NODE_URL,
           apikey: '',
         });
         return {
@@ -2156,7 +2168,9 @@ function App() {
         }
         rightNav={titleBarRightNav}
       />
-      <QAppScreenCapturePermission active={extState === 'authenticated' && isMainWindow} />
+      <QAppScreenCapturePermission
+        active={extState === 'authenticated' && isMainWindow}
+      />
       {extState === 'authenticated' && isMainWindow && (
         // The top bar's join window asks for the fee in mainContent's dialog.
         <QORTAL_APP_CONTEXT.Provider

@@ -1,3 +1,4 @@
+import { TRADING_TESTNET } from '../../../../electron/src/trading-network';
 import {
   useCallback,
   useEffect,
@@ -101,6 +102,7 @@ export function useDashboardNodeMenu() {
   }, []);
 
   const dashboardNodeOptions = useMemo<DashboardNodeOption[]>(() => {
+    if (TRADING_TESTNET) return [];
     const nodes = dashboardCustomNodes.filter((node) => {
       const nodeUrl = normalizeDashboardNodeUrl(node.url);
       return nodeUrl && nodeUrl !== publicNodeUrl && !isLocalNodeUrl(nodeUrl);

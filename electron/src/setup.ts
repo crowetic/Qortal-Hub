@@ -1,3 +1,5 @@
+import { testnetDir } from './testnet-core';
+import { LOCAL_CORE, TRADING_TESTNET } from './trading-network';
 import { MoneroWalletService } from './monero-wallet-service';
 import { registerMainWindowWalletStorage } from './main-window-storage';
 import { registerNodeDataFolderIpc } from './node-data-folder';
@@ -478,25 +480,33 @@ const fs = require('fs');
 const path = require('path');
 const writeFileAtomic = require('write-file-atomic');
 
-const defaultDomains = [
-  'capacitor-electron://-',
-  'qortal-reticulum-resource://-',
-  'http://127.0.0.1:12391',
-  'https://127.0.0.1:12391',
-  'ws://127.0.0.1:12391',
-  'wss://127.0.0.1:12391',
-  'https://ext-node.qortal.link',
-  'wss://ext-node.qortal.link',
-  'https://appnode.qortal.org',
-  'wss://appnode.qortal.org',
-  'https://api.qortal.org',
-  'https://api2.qortal.org',
-  'https://apinode.qortalnodes.live',
-  'https://apinode1.qortalnodes.live',
-  'https://apinode2.qortalnodes.live',
-  'https://apinode3.qortalnodes.live',
-  'https://apinode4.qortalnodes.live',
-];
+const defaultDomains = TRADING_TESTNET
+  ? [
+      'capacitor-electron://-',
+      'qortal-reticulum-resource://-',
+      ...['http', 'https', 'ws', 'wss'].map(
+        (scheme) => scheme + '://' + LOCAL_CORE
+      ),
+    ]
+  : [
+      'capacitor-electron://-',
+      'qortal-reticulum-resource://-',
+      'http://127.0.0.1:12391',
+      'https://127.0.0.1:12391',
+      'ws://127.0.0.1:12391',
+      'wss://127.0.0.1:12391',
+      'https://ext-node.qortal.link',
+      'wss://ext-node.qortal.link',
+      'https://appnode.qortal.org',
+      'wss://appnode.qortal.org',
+      'https://api.qortal.org',
+      'https://api2.qortal.org',
+      'https://apinode.qortalnodes.live',
+      'https://apinode1.qortalnodes.live',
+      'https://apinode2.qortalnodes.live',
+      'https://apinode3.qortalnodes.live',
+      'https://apinode4.qortalnodes.live',
+    ];
 
 let reticulumResourceStore: ReticulumResourceStore | null = null;
 const RETICULUM_RESOURCE_PROTOCOL = 'qortal-reticulum-resource';
@@ -2056,7 +2066,7 @@ let moneroService: MoneroWalletService;
 function getMoneroService(event: Electron.IpcMainInvokeEvent) {
   requireForeignWalletHost(event);
   return (moneroService ??= new MoneroWalletService(
-    path.join(app.getPath('appData'), 'qortal-hub', 'monero'),
+    path.join(app.getPath('appData'), 'qortal-hub', 'monero')
   ));
 }
 async function moneroReply(operation: () => Promise<unknown> | unknown) {
@@ -2100,16 +2110,16 @@ ipcMain.handle('moneroWallet:status', (event, address: string) =>
         error: null,
       }
     );
-  }),
+  })
 );
 ipcMain.handle('moneroWallet:open', (event, input) =>
-  moneroReply(() => getMoneroService(event).open(event.sender.id, input)),
+  moneroReply(() => getMoneroService(event).open(event.sender.id, input))
 );
 for (const kind of ['prepare', 'relay', 'cancel', 'retry']) {
   ipcMain.handle(`moneroWallet:${kind}`, (event, address, data) =>
     moneroReply(() =>
-      getMoneroService(event).run(event.sender.id, address, kind, data),
-    ),
+      getMoneroService(event).run(event.sender.id, address, kind, data)
+    )
   );
 }
 ipcMain.handle('moneroWallet:clear', async (event) => {
@@ -2740,8 +2750,10 @@ ipcMain.handle('coreSetup:isCoreInstalledOnSystem', async () => {
 
 // Core's own folder on this PC, as Hub's Core setup knows it.
 const coreFolderForNodeData = async () =>
-  (await customQortalInstalledDir()) ||
-  (process.platform === 'win32' ? path.dirname(winjar) : qortaldir);
+  TRADING_TESTNET
+    ? testnetDir()
+    : (await customQortalInstalledDir()) ||
+      (process.platform === 'win32' ? path.dirname(winjar) : qortaldir);
 
 // A publish's folder in Core's data folder: whether it's still there, and the
 // file manager opened at it (the Node Manager's Data section, for a node on
@@ -2754,6 +2766,7 @@ registerNodeDataFolderIpc({
 });
 
 ipcMain.handle('coreSetup:installCore', async (event) => {
+  if (TRADING_TESTNET) return false;
   try {
     const isInstalled = await isCoreInstalled();
     const isRunning = await isCoreRunning();
@@ -2795,6 +2808,7 @@ ipcMain.handle('coreSetup:installCore', async (event) => {
 });
 
 ipcMain.handle('coreSetup:startCore', async () => {
+  if (TRADING_TESTNET) return false;
   try {
     const running = await startCore();
     return running;
@@ -2802,6 +2816,7 @@ ipcMain.handle('coreSetup:startCore', async () => {
 });
 
 ipcMain.handle('coreSetup:deleteDB', async () => {
+  if (TRADING_TESTNET) return false;
   try {
     const isDeleted = await deleteDB();
     return isDeleted;
@@ -2850,6 +2865,7 @@ ipcMain.handle('coreSetup:resetApikey', async () => {
   }
 });
 ipcMain.handle('coreSetup:removeCustomPath', async () => {
+  if (TRADING_TESTNET) return false;
   try {
     await removeCustomQortalPath();
     broadcastProgress({
@@ -2860,6 +2876,7 @@ ipcMain.handle('coreSetup:removeCustomPath', async () => {
   } catch (error) {}
 });
 ipcMain.handle('coreSetup:stopCore', async () => {
+  if (TRADING_TESTNET) return false;
   try {
     return await stopCore();
   } catch (error) {
@@ -2867,6 +2884,7 @@ ipcMain.handle('coreSetup:stopCore', async () => {
   }
 });
 ipcMain.handle('coreSetup:bootstrap', async () => {
+  if (TRADING_TESTNET) return false;
   try {
     return await bootstrap();
   } catch (error) {
@@ -2875,6 +2893,7 @@ ipcMain.handle('coreSetup:bootstrap', async () => {
 });
 
 ipcMain.handle('coreSetup:bootstrapOrClearChainAndStart', async () => {
+  if (TRADING_TESTNET) return false;
   try {
     return await bootstrapOrClearChainAndStart();
   } catch (error) {
@@ -2883,6 +2902,7 @@ ipcMain.handle('coreSetup:bootstrapOrClearChainAndStart', async () => {
 });
 
 ipcMain.handle('coreSetup:pickQortalDirectory', async () => {
+  if (TRADING_TESTNET) return false;
   try {
     const { canceled, filePaths } = await dialog.showOpenDialog({
       properties: ['openDirectory'],

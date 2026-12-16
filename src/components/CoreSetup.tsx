@@ -1,3 +1,4 @@
+import { TRADING_TESTNET } from '../../electron/src/trading-network';
 import { Box, ButtonBase, Typography, useTheme } from '@mui/material';
 import CloseRoundedIcon from '@mui/icons-material/CloseRounded';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -387,6 +388,7 @@ export const CoreSetup = () => {
   );
 
   const isPublicNodeReachable = useCallback(async () => {
+    if (TRADING_TESTNET) return false;
     try {
       const response = await fetch(
         `${HTTPS_EXT_NODE_QORTAL_LINK}/admin/status`

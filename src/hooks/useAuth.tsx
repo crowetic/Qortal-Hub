@@ -1,8 +1,10 @@
+import { TRADING_TESTNET } from '../../electron/src/trading-network';
 import { useCallback, useEffect, useMemo } from 'react';
 import {
   getDefaultLocalNodeUrl,
   EXT_NODE_QORTAL_LINK,
   HTTP_LOCALHOST_12391,
+  DEFAULT_NODE_URL,
   HTTPS_EXT_NODE_QORTAL_LINK,
   isLocalNodeUrl,
   TIME_MINUTES_2_IN_MILLISECONDS,
@@ -56,7 +58,10 @@ function isLocalCoreStatusSynced(status: any) {
 }
 
 function isGatewayNode(nodeInfo?: ApiKey | null) {
-  return !nodeInfo?.url || nodeInfo.url.includes(EXT_NODE_QORTAL_LINK);
+  return (
+    !TRADING_TESTNET &&
+    (!nodeInfo?.url || nodeInfo.url.includes(EXT_NODE_QORTAL_LINK))
+  );
 }
 
 /**
@@ -167,11 +172,15 @@ export const useAuth = () => {
       }
       try {
         const isLocal = isLocalNodeUrl(validatedNodeInfo?.url);
+        if (TRADING_TESTNET && !isLocal) {
+          setIsUrlInvalid(true);
+          return { isValid: false, validatedNodeInfo };
+        }
         if (isLocal) {
           const runningRes = isElectron
             ? await window.coreSetup.isCoreRunning()
             : await checkIfLocalIsRunning(baseUrl);
-          if (!runningRes && !disablePopup) {
+          if (!runningRes && (!disablePopup || TRADING_TESTNET)) {
             setIsOpenCoreSetup(true);
             return { isValid: false, validatedNodeInfo };
           }
@@ -338,10 +347,11 @@ export const useAuth = () => {
   const handleSaveNodeInfo = useCallback(
     async (nodeInfo) => {
       const nextNodeInfo = nodeInfo || {
-        url: HTTPS_EXT_NODE_QORTAL_LINK,
+        url: DEFAULT_NODE_URL,
         apikey: '',
       };
 
+      if (TRADING_TESTNET && !isLocalNodeUrl(nextNodeInfo.url)) return;
       await window.sendMessage('setApiKey', nextNodeInfo);
       setSelectedNode(nextNodeInfo);
       handleSetGlobalApikey(nextNodeInfo);

@@ -35,6 +35,7 @@ const reticulum = JSON.parse(
 if (!reticulum) throw new Error('Missing frozen Reticulum provenance');
 const receipt = {
   variant: 'desktop',
+  tradingTestnet: process.env.QORTAL_TRADING_TESTNET === '1',
   method: `npm run electron:make-${arch === 'arm64' ? 'arm' : 'lin'}-docker${profile === 'appimage' ? '-appimage' : ''}`,
   builtAt: new Date().toISOString(),
   source: {

@@ -1,3 +1,9 @@
+import {
+  TRADING_TESTNET,
+  LOCAL_CORE,
+  LOCAL_HTTP,
+  LOCAL_HTTPS,
+} from '../../electron/src/trading-network';
 import { isElectron } from '../utils/platform';
 
 // Qortal TX types
@@ -187,25 +193,32 @@ export {
   DYNAMIC_FEE_TIMESTAMP,
 };
 
-export const API_ENDPOINTS = [
-  'https://api.qortal.org',
-  'https://api2.qortal.org',
-  'https://appnode.qortal.org',
-  'https://apinode.qortalnodes.live',
-  'https://apinode1.qortalnodes.live',
-  'https://apinode2.qortalnodes.live',
-  'https://apinode3.qortalnodes.live',
-  'https://apinode4.qortalnodes.live',
-];
+export const API_ENDPOINTS = TRADING_TESTNET
+  ? [LOCAL_HTTPS]
+  : [
+      'https://api.qortal.org',
+      'https://api2.qortal.org',
+      'https://appnode.qortal.org',
+      'https://apinode.qortalnodes.live',
+      'https://apinode1.qortalnodes.live',
+      'https://apinode2.qortalnodes.live',
+      'https://apinode3.qortalnodes.live',
+      'https://apinode4.qortalnodes.live',
+    ];
 
-export const EXT_NODE_QORTAL_LINK: string = 'ext-node.qortal.link';
+export const EXT_NODE_QORTAL_LINK: string = TRADING_TESTNET
+  ? 'localhost:63391'
+  : 'ext-node.qortal.link';
 export const HTTPS_EXT_NODE_QORTAL_LINK: string =
-  'https://ext-node.qortal.link';
+  'https://' + EXT_NODE_QORTAL_LINK;
 
-export const HTTP_LOCALHOST_12391: string = 'http://127.0.0.1:12391';
-export const HTTPS_LOCALHOST_12391: string = 'https://127.0.0.1:12391';
+export const DEFAULT_NODE_URL = TRADING_TESTNET
+  ? LOCAL_HTTPS
+  : HTTPS_EXT_NODE_QORTAL_LINK;
+export const HTTP_LOCALHOST_12391: string = LOCAL_HTTP;
+export const HTTPS_LOCALHOST_12391: string = LOCAL_HTTPS;
 export const LOCALHOST: string = '127.0.0.1';
-export const LOCALHOST_12391: string = '127.0.0.1:12391';
+export const LOCALHOST_12391: string = LOCAL_CORE;
 
 /** Default local node URL: HTTPS in Electron, HTTP on web. */
 export const getDefaultLocalNodeUrl = (): string => {

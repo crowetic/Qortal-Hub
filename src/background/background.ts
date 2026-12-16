@@ -1,3 +1,4 @@
+import { TRADING_TESTNET } from '../../electron/src/trading-network';
 // @ts-nocheck
 import { mergeChatPayloadUnderTransaction } from '../utils/chatPayloadMerge';
 import '../qortal/qortal-requests.ts';
@@ -66,6 +67,7 @@ import { Sha256 } from 'asmcrypto.js';
 import { TradeBotRespondMultipleRequest } from '../transactions/TradeBotRespondMultipleRequest';
 import {
   API_ENDPOINTS,
+  DEFAULT_NODE_URL,
   EXT_NODE_QORTAL_LINK,
   getDefaultLocalNodeUrl,
   LOCALHOST_12391,
@@ -179,10 +181,10 @@ export function getProtocol(url) {
   }
 }
 
-export const gateways = [EXT_NODE_QORTAL_LINK];
+export const gateways = TRADING_TESTNET ? [] : [EXT_NODE_QORTAL_LINK];
 
-export const groupApi = 'https://' + EXT_NODE_QORTAL_LINK;
-export const groupApiSocket = 'wss://' + EXT_NODE_QORTAL_LINK;
+export const groupApi = DEFAULT_NODE_URL;
+export const groupApiSocket = DEFAULT_NODE_URL.replace('https://', 'wss://');
 export const groupApiLocal = getDefaultLocalNodeUrl();
 export const groupApiSocketLocal = 'ws://' + LOCALHOST_12391;
 
@@ -3367,7 +3369,9 @@ export const fireOsNotificationPayment = async (
         // rather than stack a second notification for the same post. Otherwise
         // a clock-derived id, which carries the type marker the router needs.
         qchatNotificationIdForEvent(eventId) ??
-          'general_notification_' + Date.now() + GENERAL_NOTIFICATION_TYPE_MARKER
+          'general_notification_' +
+            Date.now() +
+            GENERAL_NOTIFICATION_TYPE_MARKER
       );
 
       generalNotificationPayloadById.set(

@@ -5,7 +5,7 @@ import {
   atomWithStorage,
   useAtomCallback,
 } from 'jotai/utils';
-import { HTTPS_EXT_NODE_QORTAL_LINK } from '../constants/constants';
+import { DEFAULT_NODE_URL } from '../constants/constants';
 import { ApiKey } from '../types/auth';
 import { extStates } from '../App';
 import { Steps } from '../components/CoreSetupDialog';
@@ -866,7 +866,7 @@ export const devServerDomainAtom = atomWithReset(LOCALHOST);
 export const devServerPortAtom = atomWithReset('');
 export const nodeInfosAtom = atomWithReset({});
 export const selectedNodeInfoAtom = atomWithReset<ApiKey | null>({
-  url: HTTPS_EXT_NODE_QORTAL_LINK,
+  url: DEFAULT_NODE_URL,
   apikey: '',
 });
 export const statusesAtom = atomWithReset<Steps>({

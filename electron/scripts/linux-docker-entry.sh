@@ -35,6 +35,18 @@ esac
 
 cd "${REPO_ROOT}"
 
+# Select one network for both sides of the desktop app in this disposable workspace.
+if [[ "${QORTAL_TRADING_TESTNET:-0}" == 1 ]]; then
+  sed -i 's/^export const TRADING_TESTNET: boolean = false;/export const TRADING_TESTNET: boolean = true;/' electron/src/trading-network.ts
+  grep -q '^export const TRADING_TESTNET: boolean = true;' electron/src/trading-network.ts
+  node -e 'const fs=require("fs"), p="electron/electron-builder.config.lin.json", c=require("./"+p);
+    c.appId="org.qortal.Qortal-Hub-Trading-Testnet"; c.productName="qortal-hub-trading-testnet";
+    c.linux.executableName="qortal-hub-trading-testnet";
+    c.linux.desktop.entry.Name="Qortal Hub Trading Testnet";
+    c.linux.desktop.entry.StartupWMClass=c.linux.executableName;
+    fs.writeFileSync(p, JSON.stringify(c));'
+fi
+
 npm ci --no-audit --no-fund
 
 cd electron
