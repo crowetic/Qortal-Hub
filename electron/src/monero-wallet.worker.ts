@@ -235,6 +235,13 @@ async function scan() {
   }
 }
 async function initialize() {
+  if (workerData.core) {
+    const { probeCore, installCoreTransport } = createRequire(__filename)(
+      './monero-core-transport'
+    );
+    await probeCore(workerData.core);
+    installCoreTransport(monero, workerData.core);
+  }
   await monero.LibraryUtils.setLogLevel(0);
   daemon = await monero.connectToDaemonRpc({
     server: daemonUrl,
@@ -385,6 +392,7 @@ parentPort.on('message', ({ id, kind, data }) => {
           'pending',
           'expired',
           'network',
+          'daemon',
         ].includes(code)
           ? code
           : 'engine',

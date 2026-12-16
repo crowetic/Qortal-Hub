@@ -1,3 +1,4 @@
+import { coreSession, coreUrl, probeCore } from './monero-core-transport';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
@@ -40,6 +41,15 @@ export class MoneroWalletService {
     daemonHeight: number;
   }> {
     try {
+      const core = coreSession();
+      if (core) {
+        const info = await probeCore(core);
+        return {
+          network: 'stagenet',
+          daemonUrl: coreUrl(core),
+          daemonHeight: info.height,
+        };
+      }
       const response = await fetch(this.daemonUrl + '/get_info', {
         signal: AbortSignal.timeout(15000),
         redirect: 'error',
@@ -145,6 +155,7 @@ export class MoneroWalletService {
       if (this.opening) return this.opening;
       return this.status(owner, input.address);
     }
+    const core = coreSession();
     const directory = path.join(this.root, identity);
     this.lock(directory);
     this.owner = owner;
@@ -160,7 +171,8 @@ export class MoneroWalletService {
         workerData: {
           input,
           directory,
-          daemonUrl: this.daemonUrl,
+          daemonUrl: core ? coreUrl(core) : this.daemonUrl,
+          core,
           sdkPath: require.resolve('monero-ts'),
         },
         stdout: true,
