@@ -4,11 +4,6 @@ import path from 'node:path';
 import os from 'node:os';
 import { testnetApiKey, tradingCoreReady } from './testnet-core';
 
-vi.mock('./trading-network', async (importOriginal) => ({
-  ...(await importOriginal<object>()),
-  LOCAL_HTTP: 'http://127.0.0.1:63391',
-}));
-
 let dir: string;
 const request = vi.fn();
 beforeEach(() => {

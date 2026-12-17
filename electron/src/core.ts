@@ -1,5 +1,4 @@
-import { testnetDir, testnetApiKey, tradingCoreReady } from './testnet-core';
-import { CORE_PORT, LOCAL_HTTP, TRADING_TESTNET } from './trading-network';
+import { TRADING_BUILD } from './trading-network';
 import path from 'path';
 import http from 'http';
 import https from 'https';
@@ -14,8 +13,7 @@ import {
   warn as loggerWarn,
 } from './logger';
 
-export const CORE_HTTP_LOCALHOST = LOCAL_HTTP;
-
+export const CORE_HTTP_LOCALHOST = 'http://127.0.0.1:12391';
 export const CORE_LOCALHOST = '127.0.0.1';
 
 import {
@@ -102,6 +100,11 @@ function isPortOpen(
 }
 
 const isRunning = (query, cb) => {
+  // Test and ordinary Core use the same JAR filename.
+  if (TRADING_BUILD) {
+    void isCorePortRunning().then(cb, () => cb(false));
+    return;
+  }
   const platform = process.platform;
   let cmd = '';
 
@@ -147,9 +150,8 @@ const isRunning = (query, cb) => {
 };
 
 export async function isCorePortRunning(): Promise<boolean> {
-  if (TRADING_TESTNET) return tradingCoreReady();
   const host = CORE_LOCALHOST;
-  const port = CORE_PORT;
+  const port = 12391;
   const timeoutMs = 600;
 
   // 1) Fast path: check if API port is listening.
@@ -762,7 +764,6 @@ export async function checkOsPlatform() {
 }
 
 export async function isCoreRunning(onSystem = false) {
-  if (TRADING_TESTNET) return tradingCoreReady();
   // The port check is awaited before the promise is built: an async promise
   // executor would leave the promise pending forever if it threw, since a
   // throw there rejects neither the promise nor anything the caller sees.
@@ -1030,8 +1031,6 @@ export async function stopCore() {
 }
 
 export async function isCoreInstalled(customDir?: string) {
-  if (TRADING_TESTNET)
-    return fs.existsSync(path.join(testnetDir(), 'qortal.jar'));
   const selectedCustomDir = await customQortalInstalledDir();
 
   return new Promise((res, rej) => {
@@ -1876,7 +1875,6 @@ function coreKeyDeps(): CoreKeyDeps {
  * without a key. Throws, saying where it looked, when there's none.
  */
 export async function getApiKey(): Promise<string> {
-  if (TRADING_TESTNET) return testnetApiKey();
   return findCoreApiKey(coreKeyDeps());
 }
 
@@ -1886,7 +1884,6 @@ export async function getApiKey(): Promise<string> {
  * remove the key the other just had Core make.
  */
 export const resetApikey = oneAtATime(async (): Promise<boolean> => {
-  if (TRADING_TESTNET) return false;
   await resetCoreApiKey(coreKeyDeps());
   return true;
 });
@@ -2262,10 +2259,6 @@ export async function deleteDB(): Promise<boolean> {
 }
 
 export async function dbExists(): Promise<boolean> {
-  if (TRADING_TESTNET)
-    return fs.existsSync(
-      path.join(testnetDir(), 'db-devnet', 'blockchain.properties')
-    );
   try {
     const isInstalled = await isCoreInstalled();
     if (!isInstalled) return false;

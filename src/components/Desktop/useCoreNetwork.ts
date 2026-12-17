@@ -2,12 +2,12 @@ import { useEffect } from 'react';
 import { useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import {
-  LOCAL_HTTP,
-  TRADING_TESTNET,
+  TESTNET_HTTP,
+  isTradingLocal,
   tradingNodeMatches,
 } from '../../../electron/src/trading-network';
 import { selectedNodeInfoAtom } from '../../atoms/global';
-import { DEFAULT_NODE_URL, isLocalNodeUrl } from '../../constants/constants';
+import { DEFAULT_NODE_URL } from '../../constants/constants';
 import { joinNodeEndpoint } from '../../utils/nodeEndpointPath';
 import { useNodeRead } from '../NodeManager/useNodeOverviewData';
 
@@ -23,7 +23,7 @@ export function networkBadge(info: unknown, trading: boolean) {
 async function readNetwork(base: string, signal: AbortSignal) {
   // Electron has not pinned Core's certificate at the login screen.
   // Match tradingCoreReady's keyless loopback check in that profile only.
-  const endpoint = TRADING_TESTNET ? LOCAL_HTTP : base;
+  const endpoint = isTradingLocal(base) ? TESTNET_HTTP : base;
   const response = await fetch(joinNodeEndpoint(endpoint, '/admin/info'), {
     signal,
     cache: 'no-store',
@@ -36,15 +36,10 @@ async function readNetwork(base: string, signal: AbortSignal) {
 export function useCoreNetwork() {
   const { t } = useTranslation('node');
   const base = useAtomValue(selectedNodeInfoAtom)?.url || DEFAULT_NODE_URL;
-  const allowed = !TRADING_TESTNET || isLocalNodeUrl(base);
-  const { status, value } = useNodeRead(
-    base,
-    allowed ? readNetwork : null,
-    30_000
-  );
+  const { status, value } = useNodeRead(base, readNetwork, 30_000);
   // Discard the previous value immediately on switch or failed refresh.
   const current = status === 'ok' && value?.base === base ? value.info : null;
-  const badge = allowed ? networkBadge(current, TRADING_TESTNET) : 'mismatch';
+  const badge = networkBadge(current, isTradingLocal(base));
   const label = badge ? t(`node:network_badge.${badge}`) : null;
   useEffect(() => {
     if (!label) return;

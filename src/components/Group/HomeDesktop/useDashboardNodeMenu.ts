@@ -1,4 +1,7 @@
-import { TRADING_TESTNET } from '../../../../electron/src/trading-network';
+import {
+  TRADING_BUILD,
+  sameCoreNetwork,
+} from '../../../../electron/src/trading-network';
 import {
   useCallback,
   useEffect,
@@ -102,7 +105,6 @@ export function useDashboardNodeMenu() {
   }, []);
 
   const dashboardNodeOptions = useMemo<DashboardNodeOption[]>(() => {
-    if (TRADING_TESTNET) return [];
     const nodes = dashboardCustomNodes.filter((node) => {
       const nodeUrl = normalizeDashboardNodeUrl(node.url);
       return nodeUrl && nodeUrl !== publicNodeUrl && !isLocalNodeUrl(nodeUrl);
@@ -179,6 +181,15 @@ export function useDashboardNodeMenu() {
         setNodeSwitchError('');
         switchingHere.current = true;
         setIsSwitchingNodeUrl(nextUrl);
+        if (
+          TRADING_BUILD &&
+          !(await sameCoreNetwork(selectedNodeUrl, nextUrl))
+        ) {
+          setNodeSwitchError(
+            'Sign out to change networks or check the selected Core.'
+          );
+          return;
+        }
         let nodeToSave = option.node;
 
         if (option.type === 'local') {

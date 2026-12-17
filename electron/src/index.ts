@@ -1,5 +1,5 @@
 import './trading-profile';
-import { TRADING_TESTNET } from './trading-network';
+import { TRADING_BUILD } from './trading-network';
 import type { CapacitorElectronConfig } from '@capacitor-community/electron';
 import {
   getCapacitorElectronConfig,
@@ -603,7 +603,7 @@ export const myCapacitorApp = new ElectronCapacitorApp(
 const HUB_P2P_BOOTSTRAP_SEEDS = ['qortal.home.ro:62391'];
 
 // If deeplinking is enabled then we will set it up here.
-if (!TRADING_TESTNET && capacitorFileConfig.electron?.deepLinkingEnabled) {
+if (!TRADING_BUILD && capacitorFileConfig.electron?.deepLinkingEnabled) {
   setupElectronDeepLinking(myCapacitorApp, {
     customProtocol:
       capacitorFileConfig.electron.deepLinkingCustomProtocol ??
@@ -827,7 +827,7 @@ async function setupMultiInstanceUserData(
 
   // Test mode suppresses every side effect that would make a headless run
   // non-deterministic or hang. The reasons live in `test-mode.ts`.
-  if (!TRADING_TESTNET && !isSuppressedInTestMode(isTestMode, 'updateChecks')) {
+  if (!TRADING_BUILD && !isSuppressedInTestMode(isTestMode, 'updateChecks')) {
     checkForUpdates();
     setInterval(checkForUpdates, 24 * 60 * 60 * 1000);
   }

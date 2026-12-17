@@ -1,8 +1,4 @@
-import {
-  TRADING_TESTNET,
-  LOCAL_HTTP,
-  LOCAL_HTTPS,
-} from '../../electron/src/trading-network';
+import { TRADING_BUILD } from '../../electron/src/trading-network';
 import nacl from '../encryption/nacl-fast';
 import ed2curve from '../encryption/ed2curve';
 import { Sha256 } from 'asmcrypto.js';
@@ -99,9 +95,7 @@ import {
 } from '../encryption/addressKeyCheck';
 import { reticulumDmConversationIdFor } from '../lib/reticulum/dmConversationId';
 
-const QORTAL_PUBLIC_VALIDATION_NODE = TRADING_TESTNET
-  ? LOCAL_HTTPS
-  : 'https://ext-node.qortal.link';
+const QORTAL_PUBLIC_VALIDATION_NODE = 'https://ext-node.qortal.link';
 const QORTAL_GROUP_VALIDATION_TIMEOUT_MS = 4_000;
 
 function wipeTemporaryKeyPairSecrets(keyPair: unknown): void {
@@ -169,7 +163,7 @@ async function fetchGroupValidationRowsWithFallback(
   try {
     return await fetchGroupMemberValidationRows(validApi, groupId, addresses);
   } catch (error) {
-    if (isPublicValidationNode(validApi)) throw error;
+    if (TRADING_BUILD || isPublicValidationNode(validApi)) throw error;
     return fetchGroupMemberValidationRows(
       QORTAL_PUBLIC_VALIDATION_NODE,
       groupId,
@@ -1303,13 +1297,7 @@ export async function setApiKeyCase(request, event) {
   try {
     const payload = request.payload;
 
-    if (
-      TRADING_TESTNET &&
-      payload?.url !== LOCAL_HTTPS &&
-      payload?.url !== LOCAL_HTTP
-    )
-      throw new Error('Trading testnet requires local Core');
-    storeData('apiKey', payload);
+    await storeData('apiKey', payload);
     event.source.postMessage(
       {
         requestId: request.requestId,

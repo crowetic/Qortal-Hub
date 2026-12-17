@@ -97,12 +97,13 @@ let sending = false;
 export async function sendMoneroPayment(
   data: any,
   getNodeInfo: () => Promise<unknown>,
-  ask: Ask
+  ask: Ask,
+  beforeRelay?: (txId: string) => Promise<void>
 ) {
   if (sending) error('busy');
   sending = true;
   try {
-    return await sendPayment(data, getNodeInfo, ask);
+    return await sendPayment(data, getNodeInfo, ask, beforeRelay);
   } finally {
     sending = false;
   }
@@ -110,13 +111,15 @@ export async function sendMoneroPayment(
 async function sendPayment(
   data: any,
   getNodeInfo: () => Promise<unknown>,
-  ask: Ask
+  ask: Ask,
+  beforeRelay?: (txId: string) => Promise<void>
 ) {
   const revision = getSigningContextRevision();
   const ctx = await context(getNodeInfo, revision);
   const address = ctx.publicWallet.address;
   let payment: {
     id: string;
+    txId: string;
     recipient: string;
     amountAtomic: string;
     feeAtomic: string;
@@ -178,6 +181,10 @@ async function sendPayment(
       if (!approved?.accepted) error('declined');
     }
     await recheck(ctx, getNodeInfo);
+    if (beforeRelay) {
+      await beforeRelay(payment.txId);
+      await recheck(ctx, getNodeInfo);
+    }
     return await result(window.moneroWallet.relay(address, payment.id));
   } finally {
     await window.moneroWallet.cancel(address).catch(() => undefined);

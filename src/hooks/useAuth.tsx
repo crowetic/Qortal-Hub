@@ -1,4 +1,10 @@
-import { TRADING_TESTNET } from '../../electron/src/trading-network';
+import {
+  TESTNET_HTTP,
+  isTradingLocal,
+  TRADING_BUILD,
+  sameCoreNetwork,
+  verifyTradingLocal,
+} from '../../electron/src/trading-network';
 import { useCallback, useEffect, useMemo } from 'react';
 import {
   getDefaultLocalNodeUrl,
@@ -58,10 +64,7 @@ function isLocalCoreStatusSynced(status: any) {
 }
 
 function isGatewayNode(nodeInfo?: ApiKey | null) {
-  return (
-    !TRADING_TESTNET &&
-    (!nodeInfo?.url || nodeInfo.url.includes(EXT_NODE_QORTAL_LINK))
-  );
+  return !nodeInfo?.url || nodeInfo.url.includes(EXT_NODE_QORTAL_LINK);
 }
 
 /**
@@ -172,15 +175,22 @@ export const useAuth = () => {
       }
       try {
         const isLocal = isLocalNodeUrl(validatedNodeInfo?.url);
-        if (TRADING_TESTNET && !isLocal) {
-          setIsUrlInvalid(true);
-          return { isValid: false, validatedNodeInfo };
+        if (isTradingLocal(validatedNodeInfo.url)) {
+          const key = await window.coreSetup?.getTradingKey?.();
+          if (!key) throw new Error('Testnet Core unavailable');
+          const verified = { ...validatedNodeInfo, apikey: key };
+          const tls = await ensureElectronCertIfLocalPrivateHttps(
+            verified.url,
+            key
+          );
+          if (!tls.success) throw new Error('Testnet certificate unavailable');
+          return { isValid: true, validatedNodeInfo: verified };
         }
         if (isLocal) {
           const runningRes = isElectron
             ? await window.coreSetup.isCoreRunning()
             : await checkIfLocalIsRunning(baseUrl);
-          if (!runningRes && (!disablePopup || TRADING_TESTNET)) {
+          if (!runningRes && !disablePopup) {
             setIsOpenCoreSetup(true);
             return { isValid: false, validatedNodeInfo };
           }
@@ -312,6 +322,7 @@ export const useAuth = () => {
           nodeAnswered: nodeAnsweredKeyCheck,
         };
       } catch (error) {
+        if (isTradingLocal(validatedNodeInfo?.url)) setIsUrlInvalid(true);
         return { isValid: false, validatedNodeInfo };
       }
     },
@@ -351,8 +362,23 @@ export const useAuth = () => {
         apikey: '',
       };
 
-      if (TRADING_TESTNET && !isLocalNodeUrl(nextNodeInfo.url)) return;
-      await window.sendMessage('setApiKey', nextNodeInfo);
+      if (isTradingLocal(nextNodeInfo.url) && !(await verifyTradingLocal())) {
+        setIsUrlInvalid(true);
+        throw new Error('Testnet Core unavailable');
+      }
+      if (
+        TRADING_BUILD &&
+        store.get(extStateAtom) === 'authenticated' &&
+        !(await sameCoreNetwork(
+          store.get(selectedNodeInfoAtom)?.url,
+          nextNodeInfo.url
+        ))
+      ) {
+        throw new Error('Sign out before changing networks');
+      }
+      const stored = await window.sendMessage('setApiKey', nextNodeInfo);
+      if (TRADING_BUILD && stored !== true)
+        throw new Error('Node selection was not saved');
       setSelectedNode(nextNodeInfo);
       handleSetGlobalApikey(nextNodeInfo);
       try {
@@ -361,7 +387,7 @@ export const useAuth = () => {
         console.error(error);
       }
     },
-    [setIsRunningPublicNode, setSelectedNode]
+    [setIsRunningPublicNode, setSelectedNode, setIsUrlInvalid, store]
   );
 
   const isNodeValid = useCallback(async (): Promise<boolean> => {
@@ -460,6 +486,21 @@ export const useAuth = () => {
   const isSyncedLocal = useCallback(async () => {
     try {
       const currentSelectedNode = store.get(selectedNodeInfoAtom);
+      if (isTradingLocal(currentSelectedNode?.url)) {
+        const res = await fetch(TESTNET_HTTP + '/admin/status', {
+          redirect: 'error',
+          signal: AbortSignal.timeout(5000),
+        });
+        const status = res.ok && (await res.json());
+        if (
+          status?.isSynchronizing === false &&
+          status.numberOfConnections > 0 &&
+          status.height > 1
+        )
+          return true;
+        setIsUrlInvalid(true);
+        return false;
+      }
       if (!isLocalNodeUrl(currentSelectedNode?.url)) return true;
       const res = await fetch(HTTP_LOCALHOST_12391 + '/admin/status');
       if (!res?.ok) return false;
@@ -475,7 +516,7 @@ export const useAuth = () => {
     } catch (error) {
       return false;
     }
-  }, [store, setIsOpenSyncingDialog, enableAuthWhenSyncing]);
+  }, [store, setIsOpenSyncingDialog, enableAuthWhenSyncing, setIsUrlInvalid]);
 
   const authenticate = useCallback(
     async (skipToPublic?: boolean, skipLocalCheck?: boolean) => {
@@ -581,6 +622,22 @@ export const useAuth = () => {
   }, []);
 
   const validateApiKeyFromRegistration = useCallback(async () => {
+    if (
+      TRADING_BUILD &&
+      selectedNode?.url &&
+      selectedNode.url !== HTTPS_EXT_NODE_QORTAL_LINK
+    ) {
+      const { isValid, validatedNodeInfo } = await validateApiKey(
+        selectedNode,
+        true
+      );
+      if (!isValid) {
+        setIsUrlInvalid(true);
+        throw new Error('Selected Core unavailable');
+      }
+      await handleSaveNodeInfo(validatedNodeInfo);
+      return;
+    }
     try {
       const { isValid } = await validateApiKey(selectedNode, true);
       if (!isValid) {
@@ -590,7 +647,7 @@ export const useAuth = () => {
       await handleSaveNodeInfo(null);
       console.error(error);
     }
-  }, [selectedNode, validateApiKey, handleSaveNodeInfo]);
+  }, [selectedNode, validateApiKey, handleSaveNodeInfo, setIsUrlInvalid]);
 
   return useMemo(
     () => ({

@@ -47,8 +47,11 @@ if (!process.isMainFrame || !isMainWindowUrl(window.location.href, shellUrl)) {
 // Transfer only the capability port from main. File bytes remain in the worker's
 // Q-App session; this window receives metadata and authorized operation replies.
 ipcRenderer.on('qappFiles:control', (event, metadata) => {
-  window.postMessage({ type: 'qappFiles:control', ...metadata },
-    window.location.origin, event.ports);
+  window.postMessage(
+    { type: 'qappFiles:control', ...metadata },
+    window.location.origin,
+    event.ports
+  );
 });
 
 // Sandbox-safe minimal Capacitor bridge. The repo's electron-plugins module is
@@ -526,7 +529,9 @@ try {
     onTabShortcut: (callback: (action: TabShortcutAction) => void) =>
       subscribeTabShortcuts(ipcRenderer, callback),
     getPlatform: () => ipcRenderer.invoke('window:getPlatform'),
-    onDisplayMediaRequest: (callback: (request: { requestId: string; origin: string }) => void) => {
+    onDisplayMediaRequest: (
+      callback: (request: { requestId: string; origin: string }) => void
+    ) => {
       const handler = (_event, request) => callback(request);
       ipcRenderer.on('display-media:request', handler);
       return () => ipcRenderer.removeListener('display-media:request', handler);
@@ -536,8 +541,10 @@ try {
       ipcRenderer.on('display-media:cancel', handler);
       return () => ipcRenderer.removeListener('display-media:cancel', handler);
     },
-    selectDisplayMedia: (requestId: string, sourceId?: string) => ipcRenderer.send('display-media:select', { requestId, sourceId }),
-    authorizeDisplayMedia: (requestId: string, accepted: boolean) => ipcRenderer.send('display-media:authorize', { requestId, accepted }),
+    selectDisplayMedia: (requestId: string, sourceId?: string) =>
+      ipcRenderer.send('display-media:select', { requestId, sourceId }),
+    authorizeDisplayMedia: (requestId: string, accepted: boolean) =>
+      ipcRenderer.send('display-media:authorize', { requestId, accepted }),
     listScreenShareSources: () =>
       ipcRenderer.invoke('screenShare:listSources') as Promise<{
         success: boolean;
@@ -791,8 +798,7 @@ try {
       ipcRenderer.invoke('qappReticulum:cleanupOwner', owner),
     qappGuestPrepare: (owner, url: string, isDevMode: boolean) =>
       ipcRenderer.invoke('qappGuest:prepare', owner, url, isDevMode),
-    qappGuestRelease: (owner) =>
-      ipcRenderer.invoke('qappGuest:release', owner),
+    qappGuestRelease: (owner) => ipcRenderer.invoke('qappGuest:release', owner),
     qappGuestShot: (owner, request) =>
       ipcRenderer.invoke('qappGuest:shot', owner, request),
     onQAppMenuOpen: (callback: (menu: QAppMenuOpen) => void) => {
@@ -844,7 +850,8 @@ try {
       ipcRenderer.on('qappReticulum:event', listener);
       return () => ipcRenderer.removeListener('qappReticulum:event', listener);
     },
-    qappFileSave: (owner, request) => ipcRenderer.invoke('qappFileSave:request', owner, request),
+    qappFileSave: (owner, request) =>
+      ipcRenderer.invoke('qappFileSave:request', owner, request),
     privateChannelOpen: (owner, rnsConnectionId, purpose) =>
       invokePrivateChannel(
         'privateChannel:open',
@@ -1258,8 +1265,11 @@ try {
 
   // Native Monero engine; available to the trusted main shell only.
   contextBridge.exposeInMainWorld('moneroWallet', {
-    status: (address: string) => ipcRenderer.invoke('moneroWallet:status', address),
+    status: (address: string) =>
+      ipcRenderer.invoke('moneroWallet:status', address),
     open: (input: unknown) => ipcRenderer.invoke('moneroWallet:open', input),
+    joint: (address: string, data: unknown) =>
+      ipcRenderer.invoke('moneroWallet:joint', address, data),
     prepare: (address: string, data: unknown) =>
       ipcRenderer.invoke('moneroWallet:prepare', address, data),
     relay: (address: string, id: string) =>
@@ -1393,6 +1403,7 @@ try {
       const raw = await ipcRenderer.invoke('coreSetup:startCore');
       return raw;
     },
+    getTradingKey: () => ipcRenderer.invoke('coreSetup:tradingKey'),
     getApiKey: async () => {
       const raw = await ipcRenderer.invoke('coreSetup:getApiKey');
       return raw;

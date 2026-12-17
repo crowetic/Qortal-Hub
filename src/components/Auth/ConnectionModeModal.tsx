@@ -1,4 +1,3 @@
-import { TRADING_TESTNET } from '../../../electron/src/trading-network';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Box,
@@ -31,6 +30,11 @@ import {
   HTTPS_EXT_NODE_QORTAL_LINK,
   isLocalNodeUrl,
 } from '../../constants/constants';
+import {
+  TRADING_BUILD,
+  TESTNET_HTTPS,
+  isTradingLocal,
+} from '../../../electron/src/trading-network';
 import { useAuth } from '../../hooks/useAuth';
 import type { ApiKey } from '../../types/auth';
 import { ensureElectronCertIfLocalPrivateHttps } from '../../utils/helpers';
@@ -40,13 +44,17 @@ type ConnectionModeModalProps = {
   onClose: () => void;
 };
 
-type ConnectionMode = 'local' | 'public' | 'custom';
+type ConnectionMode = 'local' | 'public' | 'custom' | 'trading';
 
 const CUSTOM_NODE_DRAG_DATA = 'application/x-qortal-custom-node-index';
 
 function isManualNode(url?: string | null) {
   if (!url) return false;
-  return !isLocalNodeUrl(url) && url !== HTTPS_EXT_NODE_QORTAL_LINK;
+  return (
+    !isTradingLocal(url) &&
+    !isLocalNodeUrl(url) &&
+    url !== HTTPS_EXT_NODE_QORTAL_LINK
+  );
 }
 
 function normalizeNodeUrl(url: string) {
@@ -74,6 +82,7 @@ export function ConnectionModeModal({
   const selectedNode = useAtomValue(selectedNodeInfoAtom);
   const setOpenCoreSetup = useSetAtom(isOpenCoreSetup);
   const { handleSaveNodeInfo } = useAuth();
+  const [testnetUnavailable, setTestnetUnavailable] = useState(false);
   const [selectedMode, setSelectedMode] = useState<ConnectionMode>('local');
   const [showManual, setShowManual] = useState(false);
   const [localCoreStatus, setLocalCoreStatus] = useState<
@@ -139,7 +148,10 @@ export function ConnectionModeModal({
 
   useEffect(() => {
     if (!open) return;
-    if (selectedNode?.url === HTTPS_EXT_NODE_QORTAL_LINK) {
+    if (isTradingLocal(selectedNode?.url)) {
+      setSelectedMode('trading');
+      setSelectedCustomNodeUrl('');
+    } else if (selectedNode?.url === HTTPS_EXT_NODE_QORTAL_LINK) {
       setSelectedMode('public');
       setSelectedCustomNodeUrl('');
     } else if (isManualNode(selectedNode?.url)) {
@@ -218,7 +230,18 @@ export function ConnectionModeModal({
 
   const saveMode = async () => {
     try {
-      if (selectedMode === 'local') {
+      if (selectedMode === 'trading') {
+        const key = await window.coreSetup?.getTradingKey?.().catch(() => null);
+        if (
+          !key ||
+          !(await ensureElectronCertIfLocalPrivateHttps(TESTNET_HTTPS, key))
+            .success
+        ) {
+          setTestnetUnavailable(true);
+          return;
+        }
+        await handleSaveNodeInfo({ url: TESTNET_HTTPS, apikey: key });
+      } else if (selectedMode === 'local') {
         if (localCoreStatus === 'missing') {
           onClose();
           setOpenCoreSetup(true);
@@ -525,48 +548,73 @@ export function ConnectionModeModal({
               </Box>
             </ButtonBase>
 
-            {!TRADING_TESTNET && (
+            {TRADING_BUILD && (
               <ButtonBase
-                onClick={() => setSelectedMode('public')}
-                sx={modeRowSx(theme, selectedMode === 'public')}
+                onClick={() => {
+                  setSelectedMode('trading');
+                  setTestnetUnavailable(false);
+                }}
+                sx={modeRowSx(theme, selectedMode === 'trading')}
               >
-                <Box sx={modeRadioSx(theme, selectedMode === 'public')}>
+                <Box sx={modeRadioSx(theme, selectedMode === 'trading')}>
                   <Box
                     component="span"
-                    sx={modeRadioDotSx(theme, selectedMode === 'public')}
+                    sx={modeRadioDotSx(theme, selectedMode === 'trading')}
                   />
                 </Box>
-                <CloudRoundedIcon
-                  sx={{ color: '#9f75ff', fontSize: 30, flexShrink: 0 }}
-                />
-                <Box sx={{ flex: 1, minWidth: 0, textAlign: 'left' }}>
+                <ComputerRoundedIcon sx={{ color: '#62A1FF', fontSize: 29 }} />
+                <Box sx={{ flex: 1, textAlign: 'left' }}>
                   <Typography sx={modeTitleSx(theme)}>
-                    {t('auth:connection_mode.public_title')}
-                  </Typography>
-                  <Typography sx={{ ...modeCopySx(theme), mt: 0.75 }}>
-                    {t('auth:connection_mode.public_quick')}
+                    {t('auth:connection_mode.local_title')} ·{' '}
+                    {t('node:network_badge.testnet')}
                   </Typography>
                   <Typography sx={modeCopySx(theme)}>
-                    {t('auth:connection_mode.public_limited_decentralization')}
-                  </Typography>
-                  <Typography sx={modeCopySx(theme)}>
-                    {t('auth:connection_mode.public_shared_infrastructure')}
+                    {TESTNET_HTTPS}{' '}
+                    {testnetUnavailable && t('node:network_badge.unverified')}
                   </Typography>
                 </Box>
-                <ChevronRightRoundedIcon
-                  sx={{
-                    color:
-                      theme.palette.mode === 'dark'
-                        ? 'rgba(214,221,233,0.7)'
-                        : alpha(theme.palette.text.primary, 0.45),
-                    fontSize: 25,
-                    flexShrink: 0,
-                  }}
-                />
               </ButtonBase>
             )}
+            <ButtonBase
+              onClick={() => setSelectedMode('public')}
+              sx={modeRowSx(theme, selectedMode === 'public')}
+            >
+              <Box sx={modeRadioSx(theme, selectedMode === 'public')}>
+                <Box
+                  component="span"
+                  sx={modeRadioDotSx(theme, selectedMode === 'public')}
+                />
+              </Box>
+              <CloudRoundedIcon
+                sx={{ color: '#9f75ff', fontSize: 30, flexShrink: 0 }}
+              />
+              <Box sx={{ flex: 1, minWidth: 0, textAlign: 'left' }}>
+                <Typography sx={modeTitleSx(theme)}>
+                  {t('auth:connection_mode.public_title')}
+                </Typography>
+                <Typography sx={{ ...modeCopySx(theme), mt: 0.75 }}>
+                  {t('auth:connection_mode.public_quick')}
+                </Typography>
+                <Typography sx={modeCopySx(theme)}>
+                  {t('auth:connection_mode.public_limited_decentralization')}
+                </Typography>
+                <Typography sx={modeCopySx(theme)}>
+                  {t('auth:connection_mode.public_shared_infrastructure')}
+                </Typography>
+              </Box>
+              <ChevronRightRoundedIcon
+                sx={{
+                  color:
+                    theme.palette.mode === 'dark'
+                      ? 'rgba(214,221,233,0.7)'
+                      : alpha(theme.palette.text.primary, 0.45),
+                  fontSize: 25,
+                  flexShrink: 0,
+                }}
+              />
+            </ButtonBase>
 
-            <Box hidden={TRADING_TESTNET} sx={{ mt: 1.5 }}>
+            <Box sx={{ mt: 1.5 }}>
               <Box sx={sectionDividerSx(theme)} />
               <Box
                 sx={{
@@ -766,7 +814,6 @@ export function ConnectionModeModal({
 
           <Box sx={modalFooterSx(theme)}>
             <Link
-              hidden={TRADING_TESTNET}
               component="button"
               onClick={openAddCustomNode}
               sx={manualNodeLinkSx(theme)}

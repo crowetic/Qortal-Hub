@@ -87,16 +87,16 @@ function publicPayment(payment: MoneroPreparedPayment) {
     feeAtomic: payment.feeAtomic,
   };
 }
-function persistPending(payment: typeof pending) {
+function persistPending(payment: unknown, file = journalPath, scope = '') {
   const iv = randomBytes(12);
   const cipher = createCipheriv('aes-256-gcm', journalKey, iv);
-  cipher.setAAD(Buffer.from(input.network + ':' + input.address));
+  cipher.setAAD(Buffer.from(input.network + ':' + input.address + scope));
   const encrypted = Buffer.concat([
     cipher.update(JSON.stringify(payment)),
     cipher.final(),
   ]);
   const bytes = Buffer.concat([iv, cipher.getAuthTag(), encrypted]);
-  const temporary = journalPath + '.new';
+  const temporary = file + '.new';
   const fd = openSync(temporary, 'w', 0o600);
   try {
     writeFileSync(fd, bytes);
@@ -104,7 +104,7 @@ function persistPending(payment: typeof pending) {
   } finally {
     closeSync(fd);
   }
-  renameSync(temporary, journalPath);
+  renameSync(temporary, file);
   // Windows cannot open a directory as a file for fsync.
   if (process.platform === 'win32') return;
   const dir = openSync(directory, 'r');
@@ -114,24 +114,27 @@ function persistPending(payment: typeof pending) {
     closeSync(dir);
   }
 }
+function readJournal(file: string, scope = '') {
+  const bytes = readFileSync(file);
+  if (bytes.length > 4 * 1024 * 1024 || bytes.length < 29) fail('pending');
+  const decipher = createDecipheriv(
+    'aes-256-gcm',
+    journalKey,
+    bytes.subarray(0, 12)
+  );
+  decipher.setAAD(Buffer.from(input.network + ':' + input.address + scope));
+  decipher.setAuthTag(bytes.subarray(12, 28));
+  return JSON.parse(
+    Buffer.concat([
+      decipher.update(bytes.subarray(28)),
+      decipher.final(),
+    ]).toString()
+  );
+}
 async function loadPending() {
   if (!existsSync(journalPath)) return;
   try {
-    const bytes = readFileSync(journalPath);
-    if (bytes.length > 4 * 1024 * 1024 || bytes.length < 29) fail('pending');
-    const decipher = createDecipheriv(
-      'aes-256-gcm',
-      journalKey,
-      bytes.subarray(0, 12)
-    );
-    decipher.setAAD(Buffer.from(input.network + ':' + input.address));
-    decipher.setAuthTag(bytes.subarray(12, 28));
-    const data = JSON.parse(
-      Buffer.concat([
-        decipher.update(bytes.subarray(28)),
-        decipher.final(),
-      ]).toString()
-    );
+    const data = readJournal(journalPath);
     if (
       !/^[a-f0-9]{64}$/.test(data.txId) ||
       typeof data.metadata !== 'string' ||
@@ -275,9 +278,131 @@ async function initialize() {
   timer = setTimeout(scan, 0);
   return status;
 }
+// All joint scans stay in this worker. The only sweep destination is the
+// currently unlocked stagenet wallet. No key is ever part of the RPC request.
+async function jointOutput(data: any) {
+  if (
+    !workerData.core ||
+    workerData.core.port !== 63391 ||
+    daemonUrl !== 'http://127.0.0.1:63391'
+  )
+    fail('network');
+  if (busy || pending || prepared) fail('busy');
+  const { address, view, spend, restore, amountAtomic, txId } = data;
+  if (
+    !/^5[1-9A-HJ-NP-Za-km-z]{94}$/.test(address) ||
+    address === input.address ||
+    !/^[0-9a-f]{64}$/.test(view) ||
+    (spend !== undefined && !/^[0-9a-f]{64}$/.test(spend)) ||
+    !Number.isSafeInteger(restore) ||
+    restore < 1 ||
+    restore > status.daemonHeight ||
+    !/^[0-9a-f]{64}$/.test(txId)
+  )
+    fail('invalid');
+  const amount = atomic(amountAtomic);
+  busy = true;
+  let joint;
+  try {
+    joint = await monero.createWalletFull({
+      networkType: monero.MoneroNetworkType.STAGENET,
+      primaryAddress: address,
+      privateViewKey: view,
+      ...(spend ? { privateSpendKey: spend } : {}),
+      restoreHeight: restore,
+      proxyToWorker: false,
+    });
+    if (
+      (await joint.getPrimaryAddress()) !== address ||
+      (await joint.isViewOnly()) !== !spend
+    )
+      fail('changed');
+    await joint.setDaemonConnection(daemonUrl, false);
+    await joint.sync();
+    const tx = await joint.getTx(txId);
+    if (
+      tx?.getHash() !== txId ||
+      !tx.getIsConfirmed() ||
+      !tx.getIsIncoming() ||
+      tx.getIsLocked() ||
+      tx.getIsDoubleSpendSeen() ||
+      tx.getIncomingAmount() !== amount ||
+      !Number.isSafeInteger(tx.getNumConfirmations()) ||
+      tx.getNumConfirmations() < 10
+    )
+      fail('syncing');
+    const evidence = { txId, depth: tx.getNumConfirmations() };
+    if (!spend) {
+      if ((await joint.getUnlockedBalance()) !== amount) fail('changed');
+      return evidence;
+    }
+    const file = join(directory, 'joint-' + txId);
+    const scope = ':joint:' + txId + ':' + address;
+    if (existsSync(file)) {
+      const { id, metadata } = readJournal(file, scope);
+      if (
+        !/^[0-9a-f]{64}$/.test(id) ||
+        typeof metadata !== 'string' ||
+        !/^[0-9a-f]+$/.test(metadata)
+      )
+        fail('pending');
+      if (await knownPayment(id)) {
+        const original = await joint.getTx(id);
+        if (original?.getHash() !== id || !original.getIsOutgoing())
+          fail('pending');
+        return {
+          ...evidence,
+          sweep: id,
+          confirmed: original.getIsConfirmed() === true,
+        };
+      }
+      // Only retry the exact encrypted draft following a fresh sweep approval.
+      if ((await joint.relayTx(metadata)) !== id) fail('pending');
+      return { ...evidence, sweep: id, confirmed: false };
+    }
+    if (
+      (await joint.getUnlockedBalance()) !== amount ||
+      (await joint.getBalance()) !== amount
+    )
+      fail('changed');
+    const txs = await joint.sweepUnlocked({
+      accountIndex: 0,
+      address: input.address,
+      relay: false,
+    });
+    if (txs.length !== 1) fail('invalid');
+    const outgoing = txs[0],
+      fee = outgoing.getFee(),
+      id = outgoing.getHash();
+    if (
+      !fee ||
+      fee > 10000000000n ||
+      fee >= amount ||
+      !/^[0-9a-f]{64}$/.test(id)
+    )
+      fail('insufficient');
+    const metadata = outgoing.getMetadata();
+    if (
+      typeof metadata !== 'string' ||
+      !/^[0-9a-f]+$/.test(metadata) ||
+      metadata.length > 3000000
+    )
+      fail('invalid');
+    persistPending({ id, metadata }, file, scope);
+    if ((await joint.relayTx(metadata)) !== id) fail('pending');
+    return { ...evidence, sweep: id, confirmed: false };
+  } finally {
+    try {
+      if (joint) await joint.close();
+    } finally {
+      busy = false;
+    }
+  }
+}
 async function command(kind: string, data: any) {
   if (kind === 'open') return initialize();
   if (!wallet || !status.initialized) fail('changed');
+  if (kind === 'joint') return jointOutput(data);
   if (kind === 'prepare') {
     if (pending) fail('pending');
     if (busy || !status.synced) fail('syncing');

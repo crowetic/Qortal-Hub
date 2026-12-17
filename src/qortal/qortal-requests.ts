@@ -4,6 +4,7 @@ import {
   getNameInfoForOthers,
   getNameOwner,
 } from '../background/background.ts';
+import { testnetTrade } from './testnet-pilot';
 import { listOfAllQortalRequests } from '../hooks/useQortalMessageListener.tsx';
 import { isQAppFileReference } from './qapp-file-reference';
 import { isPdfReaderPayload } from './pdf-reader';
@@ -60,6 +61,7 @@ import {
   removeForeignServer,
   removeGroupAdminRequest,
   sendChatMessage,
+  getUserPermission,
   sendCoin,
   setCurrentForeignServer,
   sessionPermissions,
@@ -1840,9 +1842,15 @@ function setupMessageListenerQortalRequest() {
         break;
       }
 
+      case 'TESTNET_XMR_TRADE':
       case 'SEND_COIN': {
         try {
-          const res = await sendCoin(request.payload, isFromExtension, appInfo);
+          const res =
+            request.action === 'TESTNET_XMR_TRADE'
+              ? await testnetTrade(request.payload, (prompt) =>
+                  getUserPermission(prompt, isFromExtension, appInfo)
+                )
+              : await sendCoin(request.payload, isFromExtension, appInfo);
           event.source.postMessage(
             {
               requestId: request.requestId,

@@ -1,4 +1,7 @@
-import { TRADING_TESTNET } from '../electron/src/trading-network';
+import {
+  isTradingLocal,
+  verifyTradingLocal,
+} from '../electron/src/trading-network';
 import {
   useCallback,
   useEffect,
@@ -1540,7 +1543,6 @@ function App() {
   }, [ensureGeneratedSeedphrase]);
 
   const isPublicNodeReachable = useCallback(async () => {
-    if (TRADING_TESTNET) return false;
     try {
       const response = await fetch(
         `${HTTPS_EXT_NODE_QORTAL_LINK}/admin/status`
@@ -1569,18 +1571,13 @@ function App() {
 
   const prepareNodeForHubEntry = useCallback(async () => {
     const selectedUrl = selectedNode?.url || DEFAULT_NODE_URL;
-    const usingDefaultPublic =
-      !TRADING_TESTNET && selectedUrl === HTTPS_EXT_NODE_QORTAL_LINK;
+    const usingDefaultPublic = selectedUrl === HTTPS_EXT_NODE_QORTAL_LINK;
     const blockedEntry = {
       canEnter: false,
       shouldOpenCoreSetupAfterEntry: false,
     };
 
-    if (
-      TRADING_TESTNET &&
-      (!isLocalNodeUrl(selectedUrl) ||
-        !(await window.coreSetup?.isCoreRunning()))
-    ) {
+    if (isTradingLocal(selectedUrl) && !(await verifyTradingLocal())) {
       setOpenCoreSetup(true);
       return blockedEntry;
     }

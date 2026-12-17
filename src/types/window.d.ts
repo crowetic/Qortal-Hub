@@ -142,6 +142,17 @@ declare global {
       appInfo?: unknown
     ) => Promise<unknown>;
     moneroWallet?: {
+      joint: (
+        address: string,
+        data: unknown
+      ) => Promise<
+        MoneroResult<{
+          txId: string;
+          depth: number;
+          sweep?: string;
+          confirmed?: boolean;
+        }>
+      >;
       status: (address: string) => Promise<MoneroResult<MoneroWalletStatus>>;
       open: (
         input: MoneroOpenRequest
@@ -250,6 +261,7 @@ declare global {
       dbExists?: () => Promise<boolean>;
       installCore?: () => Promise<unknown>;
       startCore?: () => Promise<unknown>;
+      getTradingKey?: () => Promise<string>;
       getApiKey?: () => Promise<string>;
       resetApikey?: () => Promise<boolean>;
       pickQortalDirectory?: () => Promise<unknown>;

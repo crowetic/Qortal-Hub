@@ -1,3 +1,5 @@
+import { createStore, Provider } from 'jotai';
+import { selectedNodeInfoAtom } from '../../atoms/global';
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import '../../i18n/i18n';
@@ -7,11 +9,7 @@ vi.mock('../../../electron/src/trading-network', async (importOriginal) => ({
   ...(await importOriginal<
     typeof import('../../../electron/src/trading-network')
   >()),
-  TRADING_TESTNET: true,
-  LOCAL_HTTP: 'http://127.0.0.1:63391',
-  LOCAL_HTTPS: 'https://127.0.0.1:63391',
-  LOCAL_CORE: '127.0.0.1:63391',
-  CORE_PORT: 63391,
+  isTradingLocal: (url: string) => url === 'https://127.0.0.1:63391',
 }));
 
 afterEach(() => {
@@ -31,7 +29,14 @@ it('checks trading Core before certificate setup and flags mismatches or outages
     )
     .mockResolvedValueOnce(Response.json({ isTestNet: true }, { status: 503 }));
   vi.stubGlobal('fetch', fetcher);
-  const { result } = renderHook(useCoreNetwork);
+  const store = createStore();
+  store.set(selectedNodeInfoAtom, {
+    url: 'https://127.0.0.1:63391',
+    apikey: '',
+  });
+  const { result } = renderHook(useCoreNetwork, {
+    wrapper: ({ children }) => <Provider store={store}>{children}</Provider>,
+  });
   await act(async () => {
     await vi.advanceTimersByTimeAsync(0);
   });

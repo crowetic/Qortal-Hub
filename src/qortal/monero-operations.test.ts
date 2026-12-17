@@ -187,3 +187,20 @@ it('blocks concurrent sends while approval is pending', async () => {
   approve({ accepted: false });
   await expect(waiting).rejects.toThrow('question:xmr.declined');
 });
+
+it('reserves the prepared hash before relay and stops on journal failure', async () => {
+  const ask = async () => ({ accepted: true });
+  const action = { recipient: address, amount: '0.000000000001' };
+  const stop = vi.fn(async () => {
+    throw Error('journal');
+  });
+  await expect(sendMoneroPayment(action, node, ask, stop)).rejects.toThrow(
+    'journal'
+  );
+  expect(stop).toHaveBeenCalledWith(draft.txId);
+  expect(bridge.relay).not.toHaveBeenCalled();
+  const save = vi.fn(async () => {});
+  const id = await sendMoneroPayment(action, node, ask, save);
+  expect(save).toHaveBeenCalledWith(id);
+  expect(bridge.relay).toHaveBeenCalledOnce();
+});

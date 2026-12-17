@@ -216,7 +216,7 @@ export class MoneroWalletService {
     if (
       !this.worker ||
       !this.current?.initialized ||
-      !['prepare', 'relay', 'cancel', 'retry'].includes(kind)
+      !['prepare', 'relay', 'cancel', 'retry', 'joint'].includes(kind)
     )
       throw failure('changed');
     return this.request(kind, data);
@@ -225,11 +225,14 @@ export class MoneroWalletService {
     if (!this.worker) return Promise.reject(failure('changed'));
     const id = ++this.sequence;
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.pending.delete(id);
-        reject(failure(kind === 'relay' ? 'pending' : 'engine'));
-        void this.clear();
-      }, 90000);
+      const timer = setTimeout(
+        () => {
+          this.pending.delete(id);
+          reject(failure(kind === 'relay' ? 'pending' : 'engine'));
+          void this.clear();
+        },
+        kind === 'joint' ? 480000 : 90000
+      );
       this.pending.set(id, { resolve, reject, timer });
       try {
         this.worker.postMessage({ id, kind, data });

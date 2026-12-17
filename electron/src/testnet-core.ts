@@ -1,7 +1,7 @@
 import { constants, promises as fs } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
-import { LOCAL_HTTP, tradingNodeMatches } from './trading-network';
+import { TESTNET_HTTP as LOCAL_HTTP, tradingNodeMatches } from './trading-network';
 
 export function testnetDir() {
   return (
