@@ -112,15 +112,15 @@ async function run(data: any, ask: Ask, botAccount?: string) {
       await local('/at/xmr/orders?offset=' + offset)
     ).json();
     await network();
+    requirePilot(result.market === 3);
     return result;
   }
-  requirePilot(leg !== 'fund' || allowNewXmrFunding);
   requirePilot(
     [
       'request',
       'jobs',
-      'sell',
-      'buy',
+      'sellV3',
+      'buyV3',
       'cancel',
       'deploy',
       'inspect',
@@ -256,7 +256,9 @@ async function run(data: any, ask: Ask, botAccount?: string) {
     );
     requirePilot(
       balance.atomic >=
-        fee + lock + (type === 16 ? (leg === 'sell' ? 4000000n : 2000000n) : 0n)
+        fee +
+          lock +
+          (type === 16 ? (leg === 'sellV3' ? 4000000n : 2000000n) : 0n)
     );
     await consent({
       text1: label,
@@ -296,7 +298,12 @@ async function run(data: any, ask: Ask, botAccount?: string) {
     );
     return { signature: tx.signature };
   }
-  if (leg === 'sell') {
+  if (leg === 'sellV3') {
+    const checkSupport = async () => {
+      const book = await (await local('/at/xmr/orders?offset=0')).json();
+      requirePilot(book.market === 3 && Array.isArray(book.orders));
+    };
+    await checkSupport();
     const { qort, xmr } = data;
     const deadline = (await height()) + 480;
     const offer = publicOffer(account, qort, xmr, deadline);
@@ -305,7 +312,7 @@ async function run(data: any, ask: Ask, botAccount?: string) {
     return submit(
       16,
       deploy(
-        'qx2|' + qort + '|' + xmr + '|' + deadline,
+        'qx3|' + qort + '|' + xmr + '|' + deadline,
         offer.program,
         offer.amount
       ),
@@ -315,13 +322,16 @@ async function run(data: any, ask: Ask, botAccount?: string) {
         ' QORT for ' +
         xmr +
         ' stagenet XMR? Locks an additional 0.1 QORT reserve.',
-      'While unlocked, Hub can select a buyer and refund this AT at expiry. Up to 0.02 QORT per message. ' +
-        (allowNewXmrFunding
-          ? 'Authorize verified XMR and sweep payment to this wallet, fee up to 0.01 XMR. '
+      'Hub can select a buyer while unlocked. Unactivated reservations expire automatically. Up to 0.02 QORT per message. ' +
+        (allowNewXmrFunding(3)
+          ? 'Authorize verified XMR, sweep payment to this wallet (fee up to 0.01 XMR) and reveal the refund share at expiry if activated. '
           : 'Funding paused. ') +
         'Deadline ' +
         deadline,
-      async () => requirePilot((await height()) + 450 < deadline),
+      async () => {
+        await checkSupport();
+        requirePilot((await height()) + 450 < deadline);
+      },
       offer.amount + RESERVE,
       (signature, raw) =>
         jobs.save({
@@ -331,7 +341,7 @@ async function run(data: any, ask: Ask, botAccount?: string) {
           deadline,
           signature,
           at: deploymentAddress(raw),
-          settlement: allowNewXmrFunding,
+          settlement: allowNewXmrFunding(3),
           role: 'seller',
         })
     );
@@ -362,8 +372,10 @@ async function run(data: any, ask: Ask, botAccount?: string) {
   requirePilot(typeof signature === 'string' && refPattern.test(signature));
   const read = async () => (await local('/at/xmr/' + signature)).json();
   const state = await read();
+  requirePilot(leg !== 'fund' || allowNewXmrFunding(state.market));
   const marketId = 'order/' + signature + '/';
-  if (state.market === 2) {
+  const market = state.market === 2 || state.market === 3;
+  if (market) {
     const offer = validateOrder(state, signature);
     const terms = publicTerms(state);
     const summary =
@@ -397,8 +409,10 @@ async function run(data: any, ask: Ask, botAccount?: string) {
         confirmed: state.confirmed,
       };
     }
-    if (leg === 'buy') {
-      requirePilot(!seller && state.mode === 4 && state.confirmed);
+    if (leg === 'buyV3') {
+      requirePilot(
+        state.market === 3 && !seller && state.mode === 4 && state.confirmed
+      );
       await freshOpen(150);
       await wallet();
       await consent({
@@ -424,8 +438,8 @@ async function run(data: any, ask: Ask, botAccount?: string) {
         marketMessage(state.at, utf8ToBytes(request)),
         marketId + 'bid',
         (prior ? 'Resend this identical bid? ' : 'Public bid. No XMR sent. ') +
-          (allowNewXmrFunding
-            ? 'After separate funding approval, Hub may announce the deposit, claim and sweep refunds to this wallet while unlocked. Fees up to 0.01 QORT per message and 0.01 XMR per sweep.'
+          (allowNewXmrFunding(3)
+            ? 'After separate funding approval, Hub may announce the deposit, claim, relay a verified refund after expiry and sweep to this wallet while unlocked. Fees up to 0.01 QORT per message and 0.01 XMR per sweep.'
             : 'XMR funding paused.'),
         summary + ' · Seller ' + state.seller,
         async () => {
@@ -438,7 +452,7 @@ async function run(data: any, ask: Ask, botAccount?: string) {
             ...terms,
             signature,
             at: state.at,
-            settlement: allowNewXmrFunding,
+            settlement: allowNewXmrFunding(3),
             role: 'buyer',
           });
         }
@@ -465,9 +479,17 @@ async function run(data: any, ask: Ask, botAccount?: string) {
         job.at === state.at &&
           JSON.stringify(publicTerms(job)) === JSON.stringify(terms)
       );
-      if (!state.confirmed) return jobs.mark(signature, 'Confirming');
+      // A public refund can vanish from Core on a reorg. Capture the validated
+      // witness below, but still wait for confirmation before spending.
+      if (
+        !state.confirmed &&
+        !(state.market === 3 && state.mode === 3 && !seller)
+      )
+        return jobs.mark(signature, 'Confirming');
       if (state.mode === 5) return jobs.mark(signature, 'Cancelled');
       if (state.mode === 4) {
+        if (state.market === 2)
+          return jobs.mark(signature, seller ? 'Listed' : 'Waiting for expiry');
         if (!seller || state.deadline - state.height <= 150)
           return jobs.mark(signature, 'Waiting for selection or expiry');
         if (saved(marketId + 'cancel/intent'))
@@ -527,12 +549,12 @@ async function run(data: any, ask: Ask, botAccount?: string) {
       )
         return jobs.mark(signature, 'Another buyer selected');
     }
-  } else requirePilot(!automated);
+  } else requirePilot(!automated && state.market === undefined);
   const at = match(state.description, account, root);
   const t = at.terms;
   const role = at.seller ? 'seller' : 'buyer';
   const phase = ['Locked', 'Authorized', 'Paid', 'Refunded'][state.mode];
-  if (state.market === 2) {
+  if (market) {
     validBid(
       state,
       state.description.split('|').slice(0, 11).join('|'),
@@ -543,11 +565,37 @@ async function run(data: any, ask: Ask, botAccount?: string) {
         (!at.seller || saved(marketId + 'selection') === state.description)
     );
   }
+  if (state.market === 3 && [6, 7].includes(state.mode)) {
+    requirePilot(
+      state.binding === hex(at.program.slice(-336, -208)) &&
+        state.paid === '0' &&
+        state.txid === '0'.repeat(64) &&
+        state.witness === '0'.repeat(64)
+    );
+    // Neither a bid nor a match permits arming the AT. No recovery artifact
+    // exists yet. Only observe this reservation, never publish a witness.
+    const label =
+      state.mode === 6 ? 'Reserved · funding paused' : 'Reservation expired';
+    if (automated) return jobs.mark(signature, label);
+    requirePilot(leg === 'inspect');
+    return {
+      ...publicTerms(state),
+      at: state.at,
+      phase: label,
+      role,
+      confirmed: state.confirmed,
+      height: state.height,
+      buyer: t.buyer,
+    };
+  }
+  const id = t.id + '/';
+  const recoveryKey = marketId + 'observed-refund';
   const valid = (s: any) => {
-    if (state.market === 2) {
+    if (market) {
       validateOrder(s, signature);
       requirePilot(
-        s.creation === state.creation &&
+        s.market === state.market &&
+          s.creation === state.creation &&
           s.binding === hex(at.program.slice(-336, -208))
       );
     } else requirePilot(s.creation === hex(at.program));
@@ -565,12 +613,69 @@ async function run(data: any, ask: Ask, botAccount?: string) {
         s.finished === s.mode >= 2 &&
         s.paid === (s.mode === 2 ? String(t.amount) : '0')
     );
+    // Even a manual inspection or the last read before a signature can be
+    // the only opportunity to observe a subsequently orphaned refund.
+    if (s.market === 3 && s.mode === 3 && !at.seller && saved(id + 'fund')) {
+      const job = jobs.load(signature);
+      requirePilot(
+        job.settlement &&
+          job.at === s.at &&
+          job.role === 'buyer' &&
+          saved(id + 'lock') === signature &&
+          receiptPattern.test(saved(id + 'fund') || '')
+      );
+      // Persist only the already exposed witness. Verify both its hash and
+      // spend key before storage and recheck on every use.
+      at.unlock(s.witness);
+      if (!saved(recoveryKey)) reserve(recoveryKey, s.witness);
+      else requirePilot(saved(recoveryKey) === s.witness);
+    }
   };
   valid(state);
-  const id = t.id + '/';
   const summary = describe(t) + ' · AT ' + state.at;
   if (automated) {
     const funded = saved(id + 'fund');
+    if (
+      state.market === 3 &&
+      !at.seller &&
+      funded &&
+      jobs.load(signature).settlement
+    ) {
+      const seen = saved(recoveryKey);
+      requirePilot(
+        saved(id + 'lock') === signature && receiptPattern.test(funded)
+      );
+      if (state.mode === 3) {
+        if (!state.confirmed) return jobs.mark(signature, 'Confirming refund');
+      } else if (seen) {
+        at.unlock(seen);
+        requirePilot(
+          state.mode < 2 && !saved(id + 'claim/intent') && !saved(id + 'claim')
+        );
+        if (state.height < at.deadline + 2)
+          return jobs.mark(signature, 'Refund observed · waiting for expiry');
+        jobs.mark(signature, 'Relaying observed refund');
+        return submit(
+          17,
+          message(state.at, hexToBytes(seen)),
+          marketId + 'relay',
+          'Relay verified refund',
+          summary,
+          async () => {
+            const current = await read();
+            valid(current);
+            requirePilot(
+              current.confirmed &&
+                current.mode === state.mode &&
+                current.txid === state.txid &&
+                current.height >= at.deadline + 2 &&
+                !saved(id + 'claim/intent') &&
+                !saved(id + 'claim')
+            );
+          }
+        );
+      }
+    }
     const notice = state.messages.find(
       (m: any) => m.from === t.buyer && receiptPattern.test(m.receipt)
     );
@@ -588,13 +693,16 @@ async function run(data: any, ask: Ask, botAccount?: string) {
       return jobs.mark(signature, 'Swept');
     jobs.mark(
       signature,
-      step === 'Funding approval required' && !allowNewXmrFunding
+      step === 'Funding approval required' && !allowNewXmrFunding(state.market)
         ? 'Funding paused'
         : step
     );
     // A change to release policy must never expand a pre-existing grant.
-    if (step === 'Refund') leg = 'refund';
-    else if (!jobs.load(signature).settlement) return;
+    if (step === 'Refund') {
+      if (state.market === 3 && !jobs.load(signature).settlement)
+        return jobs.mark(signature, 'Hold · activation outside Hub');
+      leg = 'refund';
+    } else if (!jobs.load(signature).settlement) return;
     else if (step === 'Notify') {
       requirePilot(
         receiptPattern.test(funded) && saved(id + 'lock') === signature
@@ -621,7 +729,7 @@ async function run(data: any, ask: Ask, botAccount?: string) {
     else if (step === 'Sweep') leg = 'sweep';
     else return;
   }
-  if (state.market === 2 && ['authorize', 'claim', 'sweep'].includes(leg)) {
+  if (market && ['authorize', 'claim', 'sweep'].includes(leg)) {
     const job = jobs.load(signature);
     requirePilot(job.settlement && job.at === state.at && job.role === role);
   }
@@ -675,7 +783,7 @@ async function run(data: any, ask: Ask, botAccount?: string) {
   };
   if (leg === 'fund') {
     requirePilot(!at.seller && !bound && !saved(id + 'fund'));
-    if (state.market === 2) {
+    if (market) {
       const job = jobs.load(signature);
       requirePilot(
         job.settlement && job.at === state.at && job.role === 'buyer'
@@ -688,7 +796,7 @@ async function run(data: any, ask: Ask, botAccount?: string) {
       { allowZero: true }
     );
     requirePilot(
-      claimBalance.atomic >= (state.market === 2 ? 2000000n : 1000000n) &&
+      claimBalance.atomic >= (market ? 2000000n : 1000000n) &&
         refPattern.test(
           await (await local('/addresses/lastreference/' + account)).text()
         )
@@ -783,7 +891,10 @@ async function run(data: any, ask: Ask, botAccount?: string) {
       ? at.seller
       : leg === 'claim' && !at.seller && saved(id + 'fund') === txId
   );
-  const guardLock = () => guard(authorize ? 0 : 1, authorize ? 60 : 20);
+  const guardLock = async () => {
+    if (!authorize) requirePilot(!saved(marketId + 'observed-refund'));
+    await guard(authorize ? 0 : 1, authorize ? 60 : 20);
+  };
   await guardLock();
   return submit(
     17,

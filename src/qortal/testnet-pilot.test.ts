@@ -15,7 +15,9 @@ import {
 import { sameCoreNetwork } from '../../electron/src/trading-network';
 const policy = vi.hoisted(() => ({ allowNewXmrFunding: true, locked: false }));
 vi.mock('../atoms/presence', () => ({ isHubLocked: () => policy.locked }));
-vi.mock('./xmr-policy', () => policy);
+vi.mock('./xmr-policy', () => ({
+  allowNewXmrFunding: () => policy.allowNewXmrFunding,
+}));
 vi.mock('asmcrypto.js/asmcrypto.all.js', async (original) => original());
 vi.mock('../../electron/src/trading-network', async (original) => ({
   ...(await original<object>()),
@@ -133,6 +135,8 @@ beforeEach(() => {
       if (url.includes('/addresses/balance/')) return new Response(balance);
       if (url.includes('/addresses/lastreference/'))
         return new Response(reference);
+      if (url.includes('/at/xmr/orders?'))
+        return Response.json({ market: 3, orders: [] });
       if (url.includes('/at/xmr/')) return Response.json(lock);
       expect(url).toBe(
         'http://127.0.0.1:63391/transactions/process?apiVersion=2'
@@ -290,7 +294,7 @@ it.each(['network', 'genesis', 'account', 'remote', 'refused', 'insufficient'])(
 const sentData = () => posted[posted.length - 1].slice(154, -74);
 async function sell() {
   user = seller;
-  signature = (await run('sell', { qort: '0.1', xmr: '0.05' })).signature;
+  signature = (await run('sellV3', { qort: '0.1', xmr: '0.05' })).signature;
   const offer = publicOffer(seller.account, '0.1', '0.05', 522);
   expect(hex(posted[0].slice(-offer.program.length - 88, -88))).toBe(
     hex(offer.program)
@@ -298,7 +302,7 @@ async function sell() {
   lock = {
     ...lock,
     at: deploymentAddress(base58.encode(posted[0])),
-    market: 2,
+    market: 3,
     creation: hex(offer.program),
     qort: '0.1',
     xmr: '0.05',
@@ -312,7 +316,7 @@ async function sell() {
 async function selectBuyer() {
   await sell();
   user = buyer;
-  await run('buy');
+  await run('buyV3');
   const ticket = new TextDecoder().decode(sentData());
   expect(readBid(ticket).buyer).toBe(buyer.account);
   lock.messages = [{ from: buyer.account, ticket }];
@@ -332,12 +336,21 @@ it('cannot grant unattended actions via Q-App payload, or fund under the release
   await expect(run('tick', { automated: true })).rejects.toThrow();
   await expect(run('fund')).rejects.toThrow();
   await expect(
-    run('sell', { qort: '0.1', xmr: '0.05' }, async () => ({ accepted: false }))
+    run('sellV3', { qort: '0.1', xmr: '0.05' }, async () => ({
+      accepted: false,
+    }))
   ).rejects.toThrow();
   expect(posted).toHaveLength(0);
 });
-it('selects a confirmed public bid and automatically refunds exactly once at expiry', async () => {
+it('does not reveal the seller share on activation without a settlement grant', async () => {
   policy.allowNewXmrFunding = false;
+  await selectBuyer();
+  lock.height = lock.deadline;
+  await progressXmrOrders();
+  expect(posted).toHaveLength(3);
+  expect((await run('jobs')).jobs[0].stage).toContain('Hold');
+});
+it('selects a confirmed public bid and automatically refunds exactly once at expiry with permission', async () => {
   await selectBuyer();
   expect(posted).toHaveLength(3);
   await progressXmrOrders();
@@ -449,9 +462,9 @@ it('retries an uncertain bid using identical signed bytes', async () => {
   await sell();
   user = buyer;
   fail = true;
-  await expect(run('buy')).rejects.toThrow();
+  await expect(run('buyV3')).rejects.toThrow();
   fail = false;
-  await run('buy');
+  await run('buyV3');
   expect(hex(posted[2])).toBe(hex(posted[1]));
 });
 it('retries the exact notice until chain evidence confirms delivery', async () => {
@@ -472,5 +485,104 @@ it('holds a selected order with no settlement grant even on a manual authorizati
   policy.allowNewXmrFunding = false;
   await selectBuyer();
   await expect(run('authorize')).rejects.toThrow();
+  expect(posted).toHaveLength(3);
+});
+
+it('observes an unactivated reservation through offline expiry without signing', async () => {
+  await selectBuyer();
+  lock.mode = 6;
+  lock.witness = '0'.repeat(64);
+  lock.height = lock.deadline;
+  for (const account of [seller, buyer]) {
+    user = account;
+    await progressXmrOrders();
+    expect((await run('jobs')).jobs[0].stage).toBe('Reserved · funding paused');
+    for (const leg of ['fund', 'claim', 'authorize', 'refund', 'sweep', 'arm'])
+      await expect(run(leg)).rejects.toThrow();
+  }
+  lock.finished = true;
+  lock.mode = 7;
+  for (const account of [seller, buyer]) {
+    user = account;
+    await progressXmrOrders();
+    expect((await run('jobs')).jobs[0].stage).toBe('Reservation expired');
+  }
+  expect(posted).toHaveLength(3);
+});
+
+it('rejects a reservation contract presented as a legacy order', async () => {
+  await sell();
+  lock.market = 2;
+  user = buyer;
+  await expect(run('buyV3')).rejects.toThrow();
+  expect(posted).toHaveLength(1);
+});
+
+it('refuses old Hub sell requests and a Core without a reservation index', async () => {
+  await expect(run('sell', { qort: '0.1', xmr: '0.05' })).rejects.toThrow();
+  const original = vi.mocked(fetch).getMockImplementation()!;
+  vi.mocked(fetch).mockImplementation((input, init) =>
+    String(input).includes('/at/xmr/orders?')
+      ? Promise.resolve(Response.json({ orders: [] }))
+      : original(input, init)
+  );
+  await expect(sell()).rejects.toThrow();
+  expect(posted).toHaveLength(0);
+});
+
+it('relays only a previously observed, validated seller witness after a rollback and expiry', async () => {
+  await selectBuyer();
+  user = buyer;
+  await run('fund');
+  const witness = hex(
+    match(lock.description, seller.account, seller.root).seed
+  );
+  lock.mode = 3;
+  lock.finished = true;
+  lock.confirmed = false;
+  lock.witness = 'ab'.repeat(32);
+  await progressXmrOrders();
+  expect((await run('jobs')).jobs[0].stage).toContain('Hold');
+  lock.witness = witness;
+  await progressXmrOrders();
+  expect((await run('jobs')).jobs[0].stage).toBe('Confirming refund');
+  lock.mode = 0;
+  lock.finished = false;
+  lock.confirmed = true;
+  lock.witness = '0'.repeat(64);
+  lock.height = lock.deadline + 1;
+  await progressXmrOrders();
+  expect(posted).toHaveLength(3);
+  lock.height++;
+  await progressXmrOrders();
+  expect(hex(sentData())).toBe(witness);
+  await progressXmrOrders();
+  expect(hex(posted[4])).toBe(hex(posted[3]));
+});
+
+it('remembers an orphaned refund observed only by manual inspection and refuses a conflicting claim', async () => {
+  await selectBuyer();
+  user = buyer;
+  await run('fund');
+  lock.mode = 3;
+  lock.finished = true;
+  lock.confirmed = false;
+  lock.witness = hex(match(lock.description, seller.account, seller.root).seed);
+  await run('inspect');
+  lock.mode = 1;
+  lock.finished = false;
+  lock.confirmed = true;
+  lock.txid = receipt;
+  lock.witness = '0'.repeat(64);
+  await expect(run('claim')).rejects.toThrow();
+  await progressXmrOrders();
+  expect(posted).toHaveLength(3);
+});
+
+it('rejects activation at the funding cutoff even with settlement permission', async () => {
+  await selectBuyer();
+  user = buyer;
+  lock.height = lock.deadline - 120;
+  await expect(run('fund')).rejects.toThrow();
   expect(posted).toHaveLength(3);
 });

@@ -27,9 +27,9 @@ export type Order = Terms & {
 };
 
 export function validateOrder(s: Order, signature: string) {
-  const offer = publicOffer(s.seller, s.qort, s.xmr, s.deadline);
+  const offer = publicOffer(s.seller, s.qort, s.xmr, s.deadline, s.market);
   insist(
-    s.market === 2 &&
+    (s.market === 2 || s.market === 3) &&
       s.signature === signature &&
       /^A[1-9A-HJ-NP-Za-km-z]{33}$/.test(s.at) &&
       Number.isSafeInteger(s.height) &&
@@ -41,8 +41,8 @@ export function validateOrder(s: Order, signature: string) {
       /^[0-9]{1,18}$/.test(s.balance) &&
       Number.isInteger(s.mode) &&
       s.mode >= 0 &&
-      s.mode <= 5 &&
-      s.finished === [2, 3, 5].includes(s.mode) &&
+      s.mode <= (s.market === 3 ? 7 : 5) &&
+      s.finished === [2, 3, 5, 7].includes(s.mode) &&
       typeof s.confirmed === 'boolean' &&
       Array.isArray(s.messages)
   );

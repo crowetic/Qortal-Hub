@@ -11,10 +11,27 @@ it('pins the complete seller-first creation bytes produced by the Java assembler
     'QM4MsxTXGNgX6qCFkyWbLT6NmZQAoSJjdi',
     '0.1',
     '0.05',
-    241
+    241,
+    2
   );
   expect(bytesToHex(sha256(order.program))).toBe(
     '94228d769505e3ab12f9a5311296636a4a0b0c72cf524b660c9f6b26709bf187'
   );
-  expect(allowNewXmrFunding).toBe(false);
+});
+
+it('denies deposits for all existing markets and unknown versions', () => {
+  for (const market of [undefined, null, 1, 2, 3, '3', 4, NaN])
+    expect(allowNewXmrFunding(market)).toBe(false);
+});
+
+it('pins the reservation contract independently of the legacy order code', () => {
+  const order = publicOffer(
+    'QM4MsxTXGNgX6qCFkyWbLT6NmZQAoSJjdi',
+    '0.1',
+    '0.05',
+    241
+  );
+  expect(bytesToHex(sha256(order.program))).toBe(
+    'b3591b1242ee17baef7ce9c38aa7317b133f4b75d3f4c0937040f1d5e199884d'
+  );
 });
