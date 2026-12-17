@@ -1,3 +1,14 @@
+import { isHubLocked } from '../atoms/presence';
+import { allowNewXmrFunding } from './xmr-policy';
+import {
+  jobSignatures,
+  journal,
+  nextAction,
+  publicTerms,
+  receiptPattern,
+  validBid,
+  validateOrder,
+} from './xmr-order-bot';
 import {
   TESTNET_HTTP,
   isTradingLocal,
@@ -18,9 +29,16 @@ import {
   bytesToHex as hex,
   hexToBytes,
   randomBytes,
+  concatBytes,
+  utf8ToBytes,
 } from '@noble/hashes/utils';
 import {
   bid,
+  deploymentAddress,
+  bidId,
+  marketMessage,
+  publicOffer,
+  selection,
   readBid,
   match,
   agreement,
@@ -80,11 +98,30 @@ export async function testnetTrade(data: any, ask: Ask) {
 
 const refPattern = /^[1-9A-HJ-NP-Za-km-z]{86,88}$/;
 const txPattern = /^[0-9a-f]{64}$/;
-async function run(data: any, ask: Ask) {
-  const { leg, ticket, receipt, signature } = data;
+async function run(data: any, ask: Ask, botAccount?: string) {
+  let { leg, receipt } = data;
+  const { ticket, signature } = data;
+  const automated = !!botAccount;
+  if (leg === 'orders') {
+    const offset = data.offset ?? 0;
+    requirePilot(
+      Number.isSafeInteger(offset) && offset >= 0 && offset <= 1000000
+    );
+    await network();
+    const result = await (
+      await local('/at/xmr/orders?offset=' + offset)
+    ).json();
+    await network();
+    return result;
+  }
+  requirePilot(leg !== 'fund' || allowNewXmrFunding);
   requirePilot(
     [
       'request',
+      'jobs',
+      'sell',
+      'buy',
+      'cancel',
       'deploy',
       'inspect',
       'fund',
@@ -93,15 +130,24 @@ async function run(data: any, ask: Ask) {
       'refund',
       'sweep',
       'lookup',
-    ].includes(leg)
+    ].includes(leg) ||
+      (automated && leg === 'tick')
   );
   const revision = getSigningContextRevision();
   const check = async () => {
     const info = await network();
-    requirePilot(revision !== null && revision === getSigningContextRevision());
+    requirePilot(
+      !isHubLocked() &&
+        revision !== null &&
+        revision === getSigningContextRevision()
+    );
     return info;
   };
   const consent = async (prompt: any) => {
+    if (automated) {
+      await check();
+      return;
+    }
     requirePilot((await ask({ ...prompt, confirmCheckbox: true }))?.accepted);
     await check();
   };
@@ -117,6 +163,16 @@ async function run(data: any, ask: Ask) {
     account === ctx.qortalAddress && ctx.publicWallet.network === 'stagenet'
   );
   const root = ctx.privateSpendKey;
+  requirePilot(!automated || account === botAccount);
+  const jobs = journal(account, root);
+  if (leg === 'jobs')
+    return {
+      account,
+      jobs: jobSignatures(account).map((signature) => ({
+        ...jobs.load(signature),
+        stage: jobs.status(signature),
+      })),
+    };
   const key = await getKeyPair();
   requirePilot(publicKeyBelongsToAddress(key.publicKey, account));
   const wallet = async () => {
@@ -182,7 +238,8 @@ async function run(data: any, ask: Ask) {
     label: string,
     summary: string,
     guard: () => Promise<void>,
-    lock = 0n
+    lock = 0n,
+    register?: (signature: string, raw: string) => void
   ) {
     const prior = saved(id);
     const intent = JSON.parse(saved(id + '/intent') || 'null');
@@ -197,7 +254,10 @@ async function run(data: any, ask: Ask) {
       (await (await local('/addresses/balance/' + account)).text()).trim(),
       { allowZero: true }
     );
-    requirePilot(balance.atomic >= fee + lock + (type === 16 ? 2000000n : 0n));
+    requirePilot(
+      balance.atomic >=
+        fee + lock + (type === 16 ? (leg === 'sell' ? 4000000n : 2000000n) : 0n)
+    );
     await consent({
       text1: label,
       text2: summary,
@@ -228,11 +288,53 @@ async function run(data: any, ask: Ask) {
       else requirePilot(intent.signature === tx.signature);
       reserve(id, tx.signature);
     }
+    register?.(tx.signature, tx.raw);
+    await check();
     const response = await local('/transactions/process?apiVersion=2', tx.raw);
     requirePilot(
       readPaymentAnswer(await response.json(), tx.signature) === 'sent'
     );
     return { signature: tx.signature };
+  }
+  if (leg === 'sell') {
+    const { qort, xmr } = data;
+    const deadline = (await height()) + 480;
+    const offer = publicOffer(account, qort, xmr, deadline);
+    await wallet();
+    const key = 'sell/' + hex(randomBytes(16));
+    return submit(
+      16,
+      deploy(
+        'qx2|' + qort + '|' + xmr + '|' + deadline,
+        offer.program,
+        offer.amount
+      ),
+      key,
+      'List ' +
+        qort +
+        ' QORT for ' +
+        xmr +
+        ' stagenet XMR? Locks an additional 0.1 QORT reserve.',
+      'While unlocked, Hub can select a buyer and refund this AT at expiry. Up to 0.02 QORT per message. ' +
+        (allowNewXmrFunding
+          ? 'Authorize verified XMR and sweep payment to this wallet, fee up to 0.01 XMR. '
+          : 'Funding paused. ') +
+        'Deadline ' +
+        deadline,
+      async () => requirePilot((await height()) + 450 < deadline),
+      offer.amount + RESERVE,
+      (signature, raw) =>
+        jobs.save({
+          seller: account,
+          qort,
+          xmr,
+          deadline,
+          signature,
+          at: deploymentAddress(raw),
+          settlement: allowNewXmrFunding,
+          role: 'seller',
+        })
+    );
   }
   if (leg === 'deploy') {
     const t = readBid(ticket);
@@ -260,16 +362,199 @@ async function run(data: any, ask: Ask) {
   requirePilot(typeof signature === 'string' && refPattern.test(signature));
   const read = async () => (await local('/at/xmr/' + signature)).json();
   const state = await read();
+  const marketId = 'order/' + signature + '/';
+  if (state.market === 2) {
+    const offer = validateOrder(state, signature);
+    const terms = publicTerms(state);
+    const summary =
+      state.qort +
+      ' test QORT for ' +
+      state.xmr +
+      ' stagenet XMR · AT ' +
+      state.at +
+      ' · deadline ' +
+      state.deadline;
+    const seller = state.seller === account;
+    const freshOpen = async (margin: number) => {
+      const current = await read();
+      validateOrder(current, signature);
+      requirePilot(
+        current.at === state.at &&
+          current.creation === state.creation &&
+          current.confirmed &&
+          current.mode === 4 &&
+          current.height + margin < current.deadline &&
+          BigInt(current.balance) >= offer.amount + 1000000n
+      );
+      return current;
+    };
+    if (leg === 'inspect' && [4, 5].includes(state.mode)) {
+      return {
+        ...terms,
+        at: state.at,
+        phase: state.mode === 4 ? 'Listed' : 'Cancelled',
+        height: state.height,
+        confirmed: state.confirmed,
+      };
+    }
+    if (leg === 'buy') {
+      requirePilot(!seller && state.mode === 4 && state.confirmed);
+      await freshOpen(150);
+      await wallet();
+      await consent({
+        text1: 'Sign a public bid for this offer? No XMR will be sent.',
+        text2: summary + ' · Seller ' + state.seller,
+      });
+      const nonce = bidId(signature, account);
+      const request = bid(
+        state.qort,
+        state.xmr,
+        state.seller,
+        key.privateKey,
+        root,
+        nonce
+      );
+      validBid(state, request, account);
+      const prior = saved(nonce + '/request');
+      requirePilot(
+        !prior || (prior === request && saved(marketId + 'bid/intent'))
+      );
+      return submit(
+        17,
+        marketMessage(state.at, utf8ToBytes(request)),
+        marketId + 'bid',
+        (prior ? 'Resend this identical bid? ' : 'Public bid. No XMR sent. ') +
+          (allowNewXmrFunding
+            ? 'After separate funding approval, Hub may announce the deposit, claim and sweep refunds to this wallet while unlocked. Fees up to 0.01 QORT per message and 0.01 XMR per sweep.'
+            : 'XMR funding paused.'),
+        summary + ' · Seller ' + state.seller,
+        async () => {
+          await freshOpen(150);
+        },
+        0n,
+        () => {
+          if (!prior) reserve(nonce + '/request', request);
+          jobs.save({
+            ...terms,
+            signature,
+            at: state.at,
+            settlement: allowNewXmrFunding,
+            role: 'buyer',
+          });
+        }
+      );
+    }
+    if (leg === 'cancel') {
+      requirePilot(
+        seller && state.mode === 4 && !saved(marketId + 'selection')
+      );
+      return submit(
+        17,
+        marketMessage(state.at, Uint8Array.of(0)),
+        marketId + 'cancel',
+        'Cancel your open offer?',
+        summary,
+        async () => {
+          await freshOpen(0);
+        }
+      );
+    }
+    if (automated) {
+      const job = jobs.load(signature);
+      requirePilot(
+        job.at === state.at &&
+          JSON.stringify(publicTerms(job)) === JSON.stringify(terms)
+      );
+      if (!state.confirmed) return jobs.mark(signature, 'Confirming');
+      if (state.mode === 5) return jobs.mark(signature, 'Cancelled');
+      if (state.mode === 4) {
+        if (!seller || state.deadline - state.height <= 150)
+          return jobs.mark(signature, 'Waiting for selection or expiry');
+        if (saved(marketId + 'cancel/intent'))
+          return jobs.mark(signature, 'Cancellation pending');
+        let description = saved(marketId + 'selection');
+        if (!description) {
+          if (!state.messages.length) return jobs.mark(signature, 'Listed');
+          const status = await wallet();
+          for (const msg of [...state.messages].reverse()) {
+            try {
+              validBid(state, msg.ticket, msg.from);
+              const candidate = agreement(
+                msg.ticket,
+                root,
+                Math.max(1, status.daemonHeight - 25),
+                state.deadline
+              );
+              match(candidate, account, root);
+              description = candidate;
+              break;
+            } catch {
+              continue;
+            }
+          }
+          if (!description) return jobs.mark(signature, 'Listed');
+          reserve(marketId + 'selection', description);
+        }
+        const selected = match(description, account, root);
+        const selectedTicket = description.split('|').slice(0, 11).join('|');
+        validBid(state, selectedTicket, selected.terms.buyer);
+        requirePilot(selected.deadline === state.deadline);
+        const lockId = selected.terms.id + '/lock';
+        if (!saved(lockId)) reserve(lockId, signature);
+        requirePilot(saved(lockId) === signature);
+        jobs.mark(signature, 'Selecting buyer');
+        return submit(
+          17,
+          marketMessage(state.at, selection(description, selected.program)),
+          marketId + 'select',
+          'Select buyer',
+          summary,
+          async () => {
+            const fresh = await freshOpen(150);
+            requirePilot(
+              fresh.messages.some(
+                (m: any) =>
+                  m.from === selected.terms.buyer && m.ticket === selectedTicket
+              )
+            );
+          }
+        );
+      }
+      if (
+        !seller &&
+        readBid(state.description.split('|').slice(0, 11).join('|')).buyer !==
+          account
+      )
+        return jobs.mark(signature, 'Another buyer selected');
+    }
+  } else requirePilot(!automated);
   const at = match(state.description, account, root);
   const t = at.terms;
   const role = at.seller ? 'seller' : 'buyer';
   const phase = ['Locked', 'Authorized', 'Paid', 'Refunded'][state.mode];
+  if (state.market === 2) {
+    validBid(
+      state,
+      state.description.split('|').slice(0, 11).join('|'),
+      t.buyer
+    );
+    requirePilot(
+      state.deadline === at.deadline &&
+        (!at.seller || saved(marketId + 'selection') === state.description)
+    );
+  }
   const valid = (s: any) => {
+    if (state.market === 2) {
+      validateOrder(s, signature);
+      requirePilot(
+        s.creation === state.creation &&
+          s.binding === hex(at.program.slice(-336, -208))
+      );
+    } else requirePilot(s.creation === hex(at.program));
     requirePilot(
       s.description === state.description &&
         s.at === state.at &&
         s.seller === t.seller &&
-        s.creation === hex(at.program) &&
         s.amount === String(t.amount + RESERVE) &&
         Number.isSafeInteger(s.height) &&
         s.height >= s.deployed &&
@@ -284,6 +569,62 @@ async function run(data: any, ask: Ask) {
   valid(state);
   const id = t.id + '/';
   const summary = describe(t) + ' · AT ' + state.at;
+  if (automated) {
+    const funded = saved(id + 'fund');
+    const notice = state.messages.find(
+      (m: any) => m.from === t.buyer && receiptPattern.test(m.receipt)
+    );
+    const step = nextAction({
+      phase: state.mode,
+      confirmed: state.confirmed,
+      left: state.deadline - state.height,
+      seller: at.seller,
+      funded: !!funded,
+      hasReceipt: !!notice,
+      sentReceipt: !!funded && notice?.receipt === funded,
+      authorized: !!saved(id + 'authorize/intent'),
+    });
+    if (step === 'Sweep' && saved(id + 'swept') === state.witness)
+      return jobs.mark(signature, 'Swept');
+    jobs.mark(
+      signature,
+      step === 'Funding approval required' && !allowNewXmrFunding
+        ? 'Funding paused'
+        : step
+    );
+    // A change to release policy must never expand a pre-existing grant.
+    if (step === 'Refund') leg = 'refund';
+    else if (!jobs.load(signature).settlement) return;
+    else if (step === 'Notify') {
+      requirePilot(
+        receiptPattern.test(funded) && saved(id + 'lock') === signature
+      );
+      return submit(
+        17,
+        marketMessage(
+          state.at,
+          concatBytes(Uint8Array.of(2), hexToBytes(funded))
+        ),
+        id + 'notice',
+        'Announce deposit',
+        summary,
+        async () => {
+          const latest = await read();
+          valid(latest);
+          requirePilot(latest.confirmed && latest.mode === 0);
+        }
+      );
+    } else if (step === 'Authorize') {
+      leg = 'authorize';
+      receipt = notice.receipt;
+    } else if (step === 'Claim') leg = 'claim';
+    else if (step === 'Sweep') leg = 'sweep';
+    else return;
+  }
+  if (state.market === 2 && ['authorize', 'claim', 'sweep'].includes(leg)) {
+    const job = jobs.load(signature);
+    requirePilot(job.settlement && job.at === state.at && job.role === role);
+  }
   if (leg === 'inspect') {
     return {
       phase,
@@ -322,7 +663,8 @@ async function run(data: any, ask: Ask) {
         fresh.witness === state.witness &&
         (mode >= 2 ||
           (margin < 0
-            ? (mode === 0 &&
+            ? (!automated &&
+                mode === 0 &&
                 !saved(id + 'authorize') &&
                 !saved(id + 'authorize/intent')) ||
               fresh.height >= at.deadline
@@ -333,6 +675,12 @@ async function run(data: any, ask: Ask) {
   };
   if (leg === 'fund') {
     requirePilot(!at.seller && !bound && !saved(id + 'fund'));
+    if (state.market === 2) {
+      const job = jobs.load(signature);
+      requirePilot(
+        job.settlement && job.at === state.at && job.role === 'buyer'
+      );
+    }
     await guard(0, 120);
     const status = await wallet();
     const claimBalance = parseDecimalAmount(
@@ -340,7 +688,7 @@ async function run(data: any, ask: Ask) {
       { allowZero: true }
     );
     requirePilot(
-      claimBalance.atomic >= 1000000n &&
+      claimBalance.atomic >= (state.market === 2 ? 2000000n : 1000000n) &&
         refPattern.test(
           await (await local('/addresses/lastreference/' + account)).text()
         )
@@ -421,6 +769,10 @@ async function run(data: any, ask: Ask) {
     await guard(state.mode, 0);
     const result = await observe(spend);
     requirePilot(result.sweep && txPattern.test(result.sweep));
+    if (result.confirmed && !saved(id + 'swept'))
+      reserve(id + 'swept', state.witness);
+    if (automated)
+      jobs.mark(signature, result.confirmed ? 'Swept' : 'Sweep pending');
     return { sweep: result.sweep, confirmed: result.confirmed === true };
   }
   const authorize = leg === 'authorize';
@@ -446,4 +798,40 @@ async function run(data: any, ask: Ask) {
       await guardLock();
     }
   );
+}
+
+let cursor = 0;
+// Hub owns the timer. No Q-App data or network response can grant authority.
+export async function progressXmrOrders() {
+  if (
+    busy ||
+    isHubLocked() ||
+    getSigningContextRevision() === null ||
+    !isTradingLocal(await getBaseApi())
+  )
+    return;
+  const account = (await getSaveWallet())?.address0;
+  if (!account) return;
+  const orders = jobSignatures(account);
+  if (!orders.length || busy) return;
+  const signature = orders[cursor++ % orders.length];
+  busy = true;
+  try {
+    await run(
+      { leg: 'tick', signature },
+      async () => {
+        throw Error('Unexpected wallet prompt');
+      },
+      account
+    );
+  } catch {
+    // A node switch, wallet lock, missing deployment or failed scan never
+    // authorizes a fallback transaction. Reconcile from confirmed state.
+    journal(account, '').mark(
+      signature,
+      'Hold · check node, wallet and transaction status'
+    );
+  } finally {
+    busy = false;
+  }
 }

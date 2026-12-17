@@ -1,4 +1,5 @@
 import {
+  TRADING_BUILD,
   isTradingLocal,
   verifyTradingLocal,
 } from '../electron/src/trading-network';
@@ -277,6 +278,15 @@ const isIgnorableRuntimeFault = (value: unknown): boolean => {
 };
 
 function App() {
+  useEffect(() => {
+    if (!TRADING_BUILD) return;
+    const timer = setInterval(() => {
+      void import('./qortal/testnet-pilot')
+        .then((m) => m.progressXmrOrders())
+        .catch(() => {});
+    }, 20000);
+    return () => clearInterval(timer);
+  }, []);
   type SendQortOriginRect = {
     left: number;
     top: number;
