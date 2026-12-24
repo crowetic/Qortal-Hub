@@ -89,29 +89,6 @@ if [[ -n "$(git -C "${REPO_ROOT}" status --porcelain)" ]]; then
 fi
 echo "Desktop source: ${SOURCE_BRANCH:-detached} @ ${SOURCE_COMMIT} (dirty=${SOURCE_DIRTY})"
 
-HOST_MACHINE="$(uname -m)"
-if [[ "${BUILD_ARCH}" == "arm64" && "${HOST_MACHINE}" != "aarch64" && "${HOST_MACHINE}" != "arm64" ]]; then
-  if [[ ! -e /proc/sys/fs/binfmt_misc/qemu-aarch64 ]]; then
-    cat <<'EOF' >&2
-Linux arm64 Docker builds from a non-arm64 host require QEMU/binfmt support.
-
-Without it, the container engine can pull a linux/arm64 image but cannot run
-commands inside it, usually failing with:
-  exec container process `/bin/sh`: Exec format error
-
-Ubuntu / Debian host setup:
-  sudo apt update
-  sudo apt install -y qemu-user-static binfmt-support
-
-Then re-run:
-  npm run electron:make-arm-docker-appimage
-
-Alternatively, run the ARM Docker build on a native Linux arm64 machine.
-EOF
-    exit 69
-  fi
-fi
-
 if [[ -n "${CONTAINER_CMD:-}" ]]; then
   if ! command -v "${CONTAINER_CMD}" >/dev/null 2>&1; then
     echo "CONTAINER_CMD=${CONTAINER_CMD} not found in PATH" >&2
@@ -149,11 +126,15 @@ fi
 
 format='{{json .}}'
 if [[ "${CTR[0]##*/}" == podman ]]; then format=json; fi
-if ! limits="$(timeout -k 5s 30s "${CTR[@]}" info --format "$format" |
-  node "$SCRIPT_DIR/docker-build-limits.mjs")" || [[ ! "$limits" =~ ^[1-4]\ [0-9]+m$ ]]; then
+if ! engine_info="$(timeout -k 5s 30s "${CTR[@]}" info --format "$format")"; then
   echo "${CTR[*]} is installed, but its container engine is unavailable." >&2
   echo "Start or connect to the engine, then rerun ./build-appimage.sh from the repository root." >&2
   exit 69
+fi
+if ! limits="$(printf '%s\n' "$engine_info" | node "$SCRIPT_DIR/docker-build-limits.mjs")" ||
+  [[ ! "$limits" =~ ^[1-9][0-9]*\ [0-9]+m$ ]]; then
+  echo "Unable to determine Docker build resource limits." >&2
+  exit 64
 fi
 
 read -r cpus memory <<< "$limits"
@@ -162,7 +143,25 @@ DOCKERFILE="${SCRIPT_DIR}/linux-build.Dockerfile"
 
 echo "Using container engine: ${CTR[*]}"
 echo "Building image ${IMAGE_NAME} (${CONTAINER_PLATFORM}, Debian 11 bullseye)…"
-"${CTR[@]}" build --platform "${CONTAINER_PLATFORM}" -f "${DOCKERFILE}" -t "${IMAGE_NAME}" "${SCRIPT_DIR}"
+if "${CTR[@]}" build --platform "${CONTAINER_PLATFORM}" -f "${DOCKERFILE}" -t "${IMAGE_NAME}" "${SCRIPT_DIR}"; then
+  :
+else
+  build_status=$?
+  if [[ "${BUILD_ARCH}" == arm64 ]]; then
+    echo "ARM64 image build failed. Check the error above; an x64 engine also needs ARM64 emulation enabled." >&2
+  fi
+  exit "$build_status"
+fi
+
+# Docker Desktop registers emulation in its VM, not necessarily on the host.
+# Test the selected engine and image rather than the host's binfmt directory.
+if [[ "${BUILD_ARCH}" == arm64 ]]; then
+  if ! machine="$(timeout -k 5s 30s "${CTR[@]}" run --rm --platform "${CONTAINER_PLATFORM}" \
+    --entrypoint /bin/uname "${IMAGE_NAME}" -m)" || [[ "$machine" != aarch64 ]]; then
+    echo "The container engine cannot run Linux arm64 binaries. Enable ARM64 emulation for the engine or use a native ARM64 host." >&2
+    exit 69
+  fi
+fi
 
 # Avoid Docker Desktop's shared filesystem for npm, compilation, packaging
 # and cleanup. Only tracked working-tree files enter the private workspace.

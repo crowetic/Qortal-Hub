@@ -33,9 +33,17 @@ const put = (file, data) => {
 };
 const electronRoot = path.join(root, 'electron');
 const arch = process.env.QORTAL_LINUX_DOCKER_ARCH || 'x64';
-if (tool === 'docker') {
+if (tool === 'docker' || tool === 'podman') {
   if (args[0] === process.env.FIXTURE_DOCKER_FAIL) process.exit(1);
-  if (args[0] === 'info') console.log(JSON.stringify({NCPU: 2, MemTotal: 8 * 1024 ** 3}));
+  if (args[0] === 'info') {
+    const cpus = Number(process.env.FIXTURE_CORES || 2), memory = 8 * 1024 ** 3;
+    console.log(JSON.stringify(tool === 'podman' ? {host:{cpus,memTotal:memory}} : {NCPU:cpus,MemTotal:memory}));
+  }
+  if (args[0] === 'run' && args.includes('--entrypoint')) {
+    if (process.env.FIXTURE_ARM_FAILURE) process.exit(1);
+    console.log(process.env.FIXTURE_ARM_WRONG ? 'x86_64' : 'aarch64');
+    process.exit(0);
+  }
   if (args[0] === 'run') {
     const cwd = fs.mkdtempSync(path.join(path.dirname(root), 'container-'));
     const env = {...process.env};
@@ -145,6 +153,7 @@ describe('desktop Docker build workflow', () => {
     }
     for (const tool of [
       'docker',
+      'podman',
       'npm',
       'npx',
       'go',
@@ -192,6 +201,7 @@ describe('desktop Docker build workflow', () => {
       QORTAL_DESKTOP_SOURCE_BRANCH: 'develop',
       QORTAL_DESKTOP_SOURCE_COMMIT: git('rev-parse', 'HEAD'),
       QORTAL_DESKTOP_SOURCE_DIRTY: 'false',
+      QORTAL_DOCKER_BUILD_CPUS: '',
     };
   });
   afterEach(() => rmSync(scratch, { recursive: true, force: true }));
@@ -227,7 +237,7 @@ describe('desktop Docker build workflow', () => {
     ).toBe(65);
     expect(calls()).toEqual([]);
   });
-  function stubPackaging() {
+  function stubPackaging(arch = 'x64') {
     put(
       'electron/scripts/linux-docker-entry.sh',
       `set -eu
@@ -238,14 +248,125 @@ test ! -e electron/node_modules
 mkdir -p electron/dist
 cd electron/dist
 echo 'builder diagnostic'
-echo fresh > Qortal-Hub.AppImage
+echo fresh > Qortal-Hub${arch === 'arm64' ? '-arm64' : ''}.AppImage
 echo metadata > latest-linux.yml
-sha=$(sha256sum Qortal-Hub.AppImage | cut -d ' ' -f1)
+sha=$(sha256sum Qortal-Hub${arch === 'arm64' ? '-arm64' : ''}.AppImage | cut -d ' ' -f1)
 if [[ -v FIXTURE_BAD_HASH ]]; then sha=bad; fi
-echo '{"platform":"linux-x64","source":{"commit":"'"$QORTAL_DESKTOP_SOURCE_COMMIT"'"},"artifact":{"file":"Qortal-Hub.AppImage","sha256":"'"$sha"'"}}' > desktop-build.json
+echo '{"platform":"linux-${arch}","source":{"commit":"'"$QORTAL_DESKTOP_SOURCE_COMMIT"'"},"artifact":{"file":"Qortal-Hub${arch === 'arm64' ? '-arm64' : ''}.AppImage","sha256":"'"$sha"'"}}' > desktop-build.json
 `
     );
   }
+  it('tests ARM execution in the selected engine, including Docker Desktop', () => {
+    stubPackaging('arm64');
+    const result = run('electron/scripts/run-linux-build-in-docker.sh', [
+      'arm64',
+      'appimage',
+    ]);
+    expect(result.status, result.stderr).toBe(0);
+    const invoked = calls();
+    expect(invoked.map((v) => v.args[0])).toEqual([
+      'info',
+      'build',
+      'run',
+      'run',
+    ]);
+    expect(invoked[2].args).toEqual(
+      expect.arrayContaining([
+        '--platform',
+        'linux/arm64',
+        '--entrypoint',
+        '/bin/uname',
+      ])
+    );
+    expect(
+      readFileSync(
+        path.join(root, 'electron/dist/Qortal-Hub-arm64.AppImage'),
+        'utf8'
+      )
+    ).toBe('fresh\n');
+  });
+  it('stops safely when the engine cannot execute ARM binaries', () => {
+    stubPackaging('arm64');
+    put('electron/dist/Qortal-Hub-arm64.AppImage', 'previous');
+    const result = run(
+      'electron/scripts/run-linux-build-in-docker.sh',
+      ['arm64', 'appimage'],
+      { FIXTURE_ARM_FAILURE: '1' }
+    );
+    expect(result.status).toBe(69);
+    expect(result.stderr).toContain('cannot run Linux arm64 binaries');
+    expect(
+      readFileSync(
+        path.join(root, 'electron/dist/Qortal-Hub-arm64.AppImage'),
+        'utf8'
+      )
+    ).toBe('previous');
+  });
+  it('rejects a successful ARM probe that reports the wrong architecture', () => {
+    stubPackaging('arm64');
+    const result = run(
+      'electron/scripts/run-linux-build-in-docker.sh',
+      ['arm64', 'appimage'],
+      { FIXTURE_ARM_WRONG: '1' }
+    );
+    expect(result.status).toBe(69);
+    expect(result.stderr).toContain('cannot run Linux arm64 binaries');
+  });
+  it('checks ARM support through the selected Podman engine', () => {
+    stubPackaging('arm64');
+    const result = run(
+      'electron/scripts/run-linux-build-in-docker.sh',
+      ['arm64', 'appimage'],
+      { CONTAINER_CMD: 'podman' }
+    );
+    expect(result.status, result.stderr).toBe(0);
+    expect(
+      calls()
+        .filter((v) => v.tool === 'podman')
+        .map((v) => v.args[0])
+    ).toEqual(['info', 'build', 'run', 'run']);
+  });
+  it('preserves the ARM image-build error and adds emulation guidance', () => {
+    put('electron/dist/Qortal-Hub-arm64.AppImage', 'previous');
+    const result = run(
+      'electron/scripts/run-linux-build-in-docker.sh',
+      ['arm64', 'appimage'],
+      { FIXTURE_DOCKER_FAIL: 'build' }
+    );
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('ARM64 image build failed');
+    expect(result.stderr).toContain('ARM64 emulation');
+    expect(calls().map((v) => v.args[0])).toEqual(['info', 'build']);
+    expect(
+      readFileSync(
+        path.join(root, 'electron/dist/Qortal-Hub-arm64.AppImage'),
+        'utf8'
+      )
+    ).toBe('previous');
+  });
+  it('rejects an out-of-range CPU override before building an image', () => {
+    const result = run(
+      'electron/scripts/run-linux-build-in-docker.sh',
+      ['appimage'],
+      { QORTAL_DOCKER_BUILD_CPUS: '3' }
+    );
+    expect(result.status).toBe(64);
+    expect(result.stderr).toContain('exceeds the engine');
+    expect(calls().map((v) => v.args[0])).toEqual(['info']);
+  });
+  it('passes an override above four CPUs through the Linux wrapper', () => {
+    stubPackaging();
+    const result = run(
+      'electron/scripts/run-linux-build-in-docker.sh',
+      ['appimage'],
+      { FIXTURE_CORES: '12', QORTAL_DOCKER_BUILD_CPUS: '10' }
+    );
+    expect(result.status, result.stderr).toBe(0);
+    const invoked = calls();
+    expect(invoked[2].args).toEqual(
+      expect.arrayContaining(['--cpus=10', '--memory=6144m'])
+    );
+  });
   it('ignores untracked daemon leftovers and sends desktop source identity to Docker', () => {
     put('daemon/package.json', '{}');
     stubPackaging();

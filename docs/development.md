@@ -233,8 +233,9 @@ shared folders. Older unpacked folders on the host may belong to earlier builds.
 
 The image installs CMake 3.31.6 and Meson 1.7.2 for llama.cpp and dav1d.
 The Electron install limits Ninja to three compile jobs when llama.cpp falls
-back to a source build. FFmpeg uses four jobs. These limits keep builds
-within the Docker VM's memory budget on hosts with many CPU cores.
+back to a source build. Linux FFmpeg uses the container's detected job count;
+Docker CPU limits account for available engine resources and can be overridden
+as described in [Docker Desktop resources](docker-cross-builds.md#docker-desktop-resources).
 
 Debian 11's final packages now come from the official Debian archive, including
 `bullseye-security`. The build image uses those archived repositories with Debian
@@ -298,7 +299,10 @@ bundle native runtimes and disable publishing. Use the matching OS and
 architecture. For certificate signing, optional macOS notarization, artifact
 receipts and native GitHub runners, see [desktop test releases](test-releases.md).
 
-Linux arm64 Docker builds from a non-arm64 host require QEMU/binfmt arm64 emulation on the host.
+Linux arm64 Docker builds require an engine that can execute ARM64 containers.
+On x64, this normally requires QEMU/binfmt emulation. Docker Desktop can provide
+that emulation inside its VM even when the host does not expose its binfmt entry.
+The wrapper checks the selected engine's ARM64 execution after building the image.
 
 Desktop packaging builds the foreign-wallet engine before creating the app.
 The packaging hook checks that both the engine and signer are present in the

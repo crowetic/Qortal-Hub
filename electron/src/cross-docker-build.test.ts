@@ -15,6 +15,7 @@ import {
   assertWindowsX64,
 } from '../scripts/build-windows-cross.mjs';
 import { validateMacReceipt } from '../scripts/mac-ci-controller.mjs';
+import { buildLimits } from '../scripts/docker-build-limits.mjs';
 
 const sourceRoot = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -99,6 +100,7 @@ if(args[0]==='run' && !process.env.FIXTURE_NO_RECEIPT) {
           CONTAINER_CMD: engine,
           FIXTURE_LOG: log,
           XDG_CACHE_HOME: path.join(temp, 'cache'),
+          QORTAL_DOCKER_BUILD_CPUS: '',
           ...extra,
         },
         encoding: 'utf8',
@@ -219,7 +221,7 @@ if(args[0]==='run' && !process.env.FIXTURE_NO_RECEIPT) {
     expect(commands[2]).toContain('--init');
     expect(commands[2]).toEqual(
       expect.arrayContaining([
-        '--cpus=4',
+        '--cpus=6',
         '--memory=8192m',
         '--memory-swap=8192m',
       ])
@@ -229,6 +231,71 @@ if(args[0]==='run' && !process.env.FIXTURE_NO_RECEIPT) {
         arg.includes('QORTAL_SOURCE_COMMIT=' + source.commit)
       )
     ).toBe(true);
+  });
+
+  it('uses available CPUs within a memory-aware default and validates overrides', () => {
+    const gib = 1024 ** 3;
+    expect(buildLimits({ NCPU: 1, MemTotal: 16 * gib }, {})).toEqual({
+      cpus: 1,
+      memory: '8192m',
+    });
+    expect(buildLimits({ NCPU: 2, MemTotal: 8 * gib }, {})).toEqual({
+      cpus: 2,
+      memory: '6144m',
+    });
+    expect(buildLimits({ NCPU: 4, MemTotal: 4 * gib }, {})).toEqual({
+      cpus: 1,
+      memory: '3072m',
+    });
+    expect(buildLimits({ NCPU: 8, MemTotal: 16 * gib }, {})).toEqual({
+      cpus: 6,
+      memory: '8192m',
+    });
+    expect(buildLimits({ NCPU: 32, MemTotal: 16 * gib }, {})).toEqual({
+      cpus: 6,
+      memory: '8192m',
+    });
+    expect(buildLimits({ host: { cpus: 8, memTotal: 2 * gib } }, {})).toEqual({
+      cpus: 1,
+      memory: '1536m',
+    });
+    expect(
+      buildLimits(
+        { NCPU: 32, MemTotal: 16 * gib },
+        { QORTAL_DOCKER_BUILD_CPUS: '12' }
+      )
+    ).toEqual({ cpus: 12, memory: '8192m' });
+    for (const value of [
+      '0',
+      '-1',
+      '1.5',
+      'abc',
+      '33',
+      '999999999999999999999',
+    ]) {
+      expect(() =>
+        buildLimits(
+          { NCPU: 32, MemTotal: 16 * gib },
+          { QORTAL_DOCKER_BUILD_CPUS: value }
+        )
+      ).toThrow('QORTAL_DOCKER_BUILD_CPUS');
+    }
+  });
+
+  it('passes an explicit CPU override to Windows without raising its memory limit', () => {
+    const result = run(['win'], { QORTAL_DOCKER_BUILD_CPUS: '10' });
+    expect(result.status, result.stderr).toBe(0);
+    const commands = fs
+      .readFileSync(log, 'utf8')
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line));
+    expect(commands[2]).toEqual(
+      expect.arrayContaining(['--cpus=10', '--memory=8192m'])
+    );
+    const invalid = run(['win'], { QORTAL_DOCKER_BUILD_CPUS: '13' });
+    expect(invalid.status).not.toBe(0);
+    expect(invalid.stderr).toContain('exceeds the engine');
   });
 
   it('passes a signed PFX read-only and its password by environment name only', () => {

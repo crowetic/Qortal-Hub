@@ -22,10 +22,28 @@ and [PyInstaller platform requirements](https://pyinstaller.org/en/stable/).
 
 ## Docker Desktop resources
 
-Linux and Windows packaging containers use up to four virtual CPUs and 75%
-of the engine's reported memory, capped at 8 GiB, with no extra swap allowance.
-The limits apply to each packaging run. Run one build at a time on smaller
-VMs. The initial image build uses the engine's own builder settings.
+Linux and Windows packaging containers choose up to six virtual CPUs based
+on the engine's available CPUs and the build memory limit. They reserve 2 GiB
+for build overhead, allow roughly 1 GiB per default CPU, and use at most 75% of
+the engine's reported memory, capped at 8 GiB, with no extra swap allowance.
+For example, an engine with 32 CPUs and 16 GiB of memory uses six CPUs and
+8 GiB for a packaging container. Run one build at a time on smaller VMs. The
+initial image build uses the engine's own builder settings.
+On smaller VMs, the memory-aware default can use fewer than the previous four
+CPUs to reduce memory pressure.
+
+Set `QORTAL_DOCKER_BUILD_CPUS` to a positive integer no greater than the
+engine's reported CPU count to choose a different container CPU limit:
+
+```bash
+QORTAL_DOCKER_BUILD_CPUS=12 ./build-cross-docker.sh win
+QORTAL_DOCKER_BUILD_CPUS=12 npm --prefix electron run electron:make-arm-docker
+```
+
+The override does not increase the 8 GiB memory cap. Large overrides can make
+native compilation run out of memory. `QORTAL_LINUX_BUILD_JOBS` separately
+overrides the number of Linux build jobs, and does not increase the CPU quota.
+Single-file compilation and ARM emulation may remain slow even with more CPUs.
 
 The Linux [AppImage workflow](development.md#regular-linux-desktop-appimage)
 streams source and output without mounting a shared checkout. If the engine
