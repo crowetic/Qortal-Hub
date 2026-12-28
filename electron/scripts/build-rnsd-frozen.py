@@ -26,6 +26,7 @@ RETICULUM_PIP_PACKAGE = os.environ.get(
 )
 LXMF_PIP_PACKAGE = os.environ.get("QORTAL_LXMF_PIP_PACKAGE", "lxmf==0.9.4")
 WEBSOCKETS_PIP_PACKAGE = "websockets==14.2"
+PYINSTALLER_PIP_PACKAGE = os.environ.get("QORTAL_PYINSTALLER_PIP_PACKAGE", "pyinstaller")
 PIP_ENV = {
     "PIP_DISABLE_PIP_VERSION_CHECK": "1",
     "PIP_BREAK_SYSTEM_PACKAGES": "1",
@@ -188,6 +189,9 @@ def verify_reticulum_source(pyexe: str) -> str:
             "Bundled Reticulum is not Philreact's build. "
             f"Expected source containing {expected_source!r}, got {metadata_json}"
         )
+    expected_commit = os.environ.get("QORTAL_RETICULUM_EXPECTED_COMMIT")
+    if expected_commit and source.rsplit("@", 1)[-1] != expected_commit:
+        sys.exit("Installed Reticulum commit does not match the required build commit")
     print(f"Verified Reticulum package source: {metadata_json}")
     return metadata_json
 
@@ -369,30 +373,42 @@ def main() -> None:
         default=default_out,
         help="Directory for rnsd / rnsd.exe",
     )
+    phases = parser.add_mutually_exclusive_group()
+    phases.add_argument("--prepare-only", action="store_true", help="Install build dependencies without freezing")
+    phases.add_argument("--freeze-only", action="store_true", help="Freeze using the previously prepared isolated environment")
     args = parser.parse_args()
 
     build_root = electron_root / ".build" / "rnsd-frozen"
-    if build_root.exists():
-        shutil.rmtree(build_root)
-    build_root.mkdir(parents=True)
-
-    pyexe, use_user_install = create_build_python(sys.executable, build_root)
-    ensure_pip(pyexe, user=use_user_install)
-    if not has_module(pyexe, "wheel"):
-        pip_install(pyexe, ["wheel"], user=use_user_install)
-    pip_install(pyexe, [LXMF_PIP_PACKAGE], user=use_user_install)
-    pip_install(pyexe, [WEBSOCKETS_PIP_PACKAGE], user=use_user_install)
+    if args.freeze_only:
+        pyexe = str(venv_python(build_root / "venv"))
+        if not Path(pyexe).is_file():
+            sys.exit("A prepared isolated environment is required; run --prepare-only first")
+    else:
+        if build_root.exists():
+            shutil.rmtree(build_root)
+        build_root.mkdir(parents=True)
+        pyexe, use_user_install = create_build_python(sys.executable, build_root)
+        if args.prepare_only and use_user_install:
+            sys.exit("--prepare-only requires an isolated Python environment")
+        ensure_pip(pyexe, user=use_user_install)
+        if not has_module(pyexe, "wheel"):
+            pip_install(pyexe, ["wheel"], user=use_user_install)
+        pip_install(pyexe, [LXMF_PIP_PACKAGE], user=use_user_install)
+        pip_install(pyexe, [WEBSOCKETS_PIP_PACKAGE], user=use_user_install)
+        if not has_module(pyexe, "PyInstaller"):
+            pip_install(pyexe, [PYINSTALLER_PIP_PACKAGE], user=use_user_install)
+        pip_install(
+            pyexe,
+            [RETICULUM_PIP_PACKAGE],
+            upgrade=True,
+            force_reinstall=True,
+            user=use_user_install,
+        )
     verify_websockets_version(pyexe)
-    if not has_module(pyexe, "PyInstaller"):
-        pip_install(pyexe, ["pyinstaller"], user=use_user_install)
-    pip_install(
-        pyexe,
-        [RETICULUM_PIP_PACKAGE],
-        upgrade=True,
-        force_reinstall=True,
-        user=use_user_install,
-    )
     reticulum_metadata = verify_reticulum_source(pyexe)
+    if args.prepare_only:
+        print("Prepared isolated Reticulum build dependencies")
+        return
     for target in BUILD_TARGETS:
         entry_script = target["entry_resolver"](pyexe, electron_root)
         freeze_target(
