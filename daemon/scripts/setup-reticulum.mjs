@@ -16,10 +16,8 @@ function run(command, args) {
 }
 if (!existsSync(python))
   run(process.env.PYTHON || 'python3', ['-m', 'venv', venv]);
-// Same Qortal Reticulum fork as the desktop runtime, pinned for reproducibility.
-const rns =
-  process.env.QORTAL_RETICULUM_PIP_PACKAGE ||
-  'git+https://github.com/Philreact/Reticulum.git@f03a687b70294058beddce6ddc7a7eab50c3d462';
+// Hosted accounts need outbound stamps for Reticulum 1.6.2 backbones.
+const rns = process.env.QORTAL_RETICULUM_PIP_PACKAGE || 'rns==1.6.2';
 run(python, ['-m', 'pip', 'install', rns, 'lxmf==0.9.4', 'websockets==14.2']);
 run(python, [
   '-c',

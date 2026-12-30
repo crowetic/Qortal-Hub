@@ -21,6 +21,16 @@
     "sign_failed": "Reticulum チャットのイベントに署名できませんでした",
     "welcome_failed": "Reticulum のウェルカム公開に失敗しました"
   },
+  "context_menu": {
+    "clipboard_permission_denied": "クリップボードにアクセスできません",
+    "copy": "コピー",
+    "copy_shortcut": "コピー\tCtrl+C",
+    "cut": "切り取り",
+    "cut_shortcut": "切り取り\tCtrl+X",
+    "no_suggestions": "候補なし",
+    "paste": "貼り付け",
+    "paste_shortcut": "貼り付け\tCtrl+V"
+  },
   "copy_invite_link": "招待リンクをコピー",
   "discussion": {
     "choose_emoji": "choose emoji",
@@ -82,16 +92,6 @@
     "unhide": "再表示",
     "until_unhidden": "再表示するまで非表示"
   },
-  "hosted": {
-    "busy": "リアルタイムサービスが混み合っています。しばらくしてからもう一度お試しください。",
-    "choose_screen": "画面またはウィンドウを選択",
-    "connecting": "Hubデーモンに接続中…",
-    "connection_failed": "リアルタイム接続に失敗しました。再接続して、もう一度お試しください。",
-    "invalid_config": "ホストされたHubの設定を読み込めませんでした。",
-    "reconnecting": "リアルタイム接続が切断されました。再接続中…",
-    "request_failed": "リアルタイムリクエストに失敗しました。もう一度お試しください。",
-    "request_timeout": "リアルタイムリクエストがタイムアウトしました。もう一度お試しください。"
-  },
   "image_viewer": {
     "actions": "image actions",
     "chat_image": "chat image",
@@ -128,21 +128,12 @@
     "enter_qortal_land": "Qortal Landに入る",
     "return_to_chat": "チャットに戻る"
   },
-  "nuqloud": {
-    "direct_messages": "ダイレクトメッセージ",
-    "dm_empty": "まだダイレクトメッセージはありません。",
-    "dm_invalid_peer": "有効なQortalアドレスまたは登録名を正確に入力してください。",
-    "dm_list": "会話",
-    "dm_open": "チャットを開く",
-    "dm_recipient": "Qortalの名前またはアドレス",
-    "dm_unread": "未読: {{count}}",
-    "groups": "グループ",
-    "no_groups": "Qortalグループに参加してチャットを始めましょう。",
-    "request_failed": "チャットのリクエストを完了できませんでした。接続状態を確認して、もう一度お試しください。",
-    "session_ended": "チャットセッションが終了しました。ウォレットのロックを解除するか、ページを更新してください。",
-    "unsupported": "この機能はNuQloudではまだ利用できません。",
-    "waiting": "NuQloudを待っています…",
-    "your_groups": "参加グループ"
+  "notification": {
+    "mention_special_in_group": "{{sender}}が{{groupName}}で{{target}}をメンションしました",
+    "mention_you_in_group": "{{sender}}が{{groupName}}であなたをメンションしました",
+    "reply_you_in_group": "{{sender}}が{{groupName}}であなたに返信しました",
+    "someone": "誰か",
+    "welcome_joined": "{{name}}がグループ{{groupName}}に参加しました"
   },
   "onboarding": {
     "find_communities": "コミュニティを探す",
@@ -229,15 +220,20 @@
     "nav": {
       "mentions": "メンション",
       "messages": "メッセージ",
+      "notifications": "Notifications",
       "text_size": "文字サイズ",
       "threads": "Threads"
     },
     "notifications": {
+      "apply_button": "Apply to All Groups",
+      "delivery_ephemeral_tooltip": "Ephemeral notifications are gone forever after the preview disappears.",
+      "delivery_native_tooltip": "Push notifications go into your OS Notification Manager after the preview disappears.",
       "description": "Reticulum Q-ChatのメンションをHubの通知パネルに表示します。通常の未読メッセージではHubの通知は作成されません。",
       "mentions": {
         "description": "チャンネルで誰かが自分をメンションしたときに知らせます。",
         "label": "メンションの通知"
       },
+      "revert_button": "Revert to Defaults",
       "title": "通知"
     },
     "text_size": {
@@ -271,5 +267,31 @@
     "send_qort": "QORT を送る",
     "view_profile": "プロフィールを表示",
     "view_profile_of": "{{name}} のプロフィールを表示"
+  },
+  "hosted": {
+    "busy": "リアルタイムサービスが混み合っています。しばらくしてからもう一度お試しください。",
+    "choose_screen": "画面またはウィンドウを選択",
+    "connecting": "Hubデーモンに接続中…",
+    "connection_failed": "リアルタイム接続に失敗しました。再接続して、もう一度お試しください。",
+    "invalid_config": "ホストされたHubの設定を読み込めませんでした。",
+    "reconnecting": "リアルタイム接続が切断されました。再接続中…",
+    "request_failed": "リアルタイムリクエストに失敗しました。もう一度お試しください。",
+    "request_timeout": "リアルタイムリクエストがタイムアウトしました。もう一度お試しください。"
+  },
+  "nuqloud": {
+    "direct_messages": "ダイレクトメッセージ",
+    "dm_empty": "まだダイレクトメッセージはありません。",
+    "dm_invalid_peer": "有効なQortalアドレスまたは登録名を正確に入力してください。",
+    "dm_list": "会話",
+    "dm_open": "チャットを開く",
+    "dm_recipient": "Qortalの名前またはアドレス",
+    "dm_unread": "未読: {{count}}",
+    "groups": "グループ",
+    "no_groups": "Qortalグループに参加してチャットを始めましょう。",
+    "request_failed": "チャットのリクエストを完了できませんでした。接続状態を確認して、もう一度お試しください。",
+    "session_ended": "チャットセッションが終了しました。ウォレットのロックを解除するか、ページを更新してください。",
+    "unsupported": "この機能はNuQloudではまだ利用できません。",
+    "waiting": "NuQloudを待っています…",
+    "your_groups": "参加グループ"
   }
 }

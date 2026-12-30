@@ -21,7 +21,17 @@
     "sign_failed": "Unable to sign Reticulum chat event",
     "welcome_failed": "Reticulum welcome publish failed"
   },
-  "copy_invite_link": "copy invite link",
+  "context_menu": {
+    "clipboard_permission_denied": "Unable to access clipboard",
+    "copy": "Copy",
+    "copy_shortcut": "Copy\tCtrl+C",
+    "cut": "Cut",
+    "cut_shortcut": "Cut\tCtrl+X",
+    "no_suggestions": "No suggestions",
+    "paste": "Paste",
+    "paste_shortcut": "Paste\tCtrl+V"
+  },
+  "copy_invite_link": "Copy Invite Link",
   "discussion": {
     "choose_emoji": "choose emoji",
     "close": "close discussion",
@@ -52,15 +62,15 @@
     "channel_default_no_expiry": "channel default (no expiry)",
     "channel_default_with": "channel default ({{duration}})",
     "do_not_auto_delete": "do not auto-delete",
-    "lock_preferred": "lock {{duration}} as preferred expiry",
     "maximum": "maximum {{duration}}",
     "no_expiry": "no expiry",
-    "preferred_locked": "preferred locked expiry",
-    "remove_preferred": "remove {{duration}} preferred expiry",
     "set": "set message expiry",
     "title": "message expiry",
     "tooltip_value": "message expiry: {{value}}",
-    "unavailable": "message expiry is unavailable"
+    "unavailable": "message expiry is unavailable",
+    "lock_preferred": "lock {{duration}} as preferred expiry",
+    "preferred_locked": "preferred locked expiry",
+    "remove_preferred": "remove {{duration}} preferred expiry"
   },
   "group_fallback_name": "Group",
   "group_type": {
@@ -81,16 +91,6 @@
     "hide": "hide",
     "unhide": "unhide",
     "until_unhidden": "hide until unhidden"
-  },
-  "hosted": {
-    "busy": "The real-time service is busy. Please try again shortly.",
-    "choose_screen": "Choose a screen or window",
-    "connecting": "Connecting to the Hub daemon…",
-    "connection_failed": "The real-time connection failed. Please reconnect and try again.",
-    "invalid_config": "The hosted Hub configuration could not be loaded.",
-    "reconnecting": "Real-time connection lost. Reconnecting…",
-    "request_failed": "The real-time request failed. Please try again.",
-    "request_timeout": "The real-time request timed out. Please try again."
   },
   "image_viewer": {
     "actions": "image actions",
@@ -128,21 +128,12 @@
     "enter_qortal_land": "Enter Qortal Land",
     "return_to_chat": "Return to Chat"
   },
-  "nuqloud": {
-    "direct_messages": "Direct messages",
-    "dm_empty": "No direct conversations yet.",
-    "dm_invalid_peer": "Enter a valid Qortal address or an exact registered name.",
-    "dm_list": "Conversations",
-    "dm_open": "Open chat",
-    "dm_recipient": "Qortal name or address",
-    "dm_unread": "Unread: {{count}}",
-    "groups": "Groups",
-    "no_groups": "Join a Qortal group to start chatting.",
-    "request_failed": "The chat request could not be completed. Check connection status and try again.",
-    "session_ended": "Your chat session ended. Unlock your wallet or refresh the page.",
-    "unsupported": "This feature is not available in NuQloud yet.",
-    "waiting": "Waiting for NuQloud…",
-    "your_groups": "Your groups"
+  "notification": {
+    "mention_special_in_group": "{{sender}} mentioned {{target}} in {{groupName}}",
+    "mention_you_in_group": "{{sender}} mentioned you in {{groupName}}",
+    "reply_you_in_group": "{{sender}} replied to you in {{groupName}}",
+    "someone": "someone",
+    "welcome_joined": "{{name}} has joined the {{groupName}} group"
   },
   "onboarding": {
     "find_communities": "Find Communities",
@@ -229,16 +220,25 @@
     "nav": {
       "mentions": "Mentions",
       "messages": "Messages",
+      "notifications": "Notifications",
       "text_size": "Text size",
       "threads": "Threads"
     },
     "notifications": {
-      "description": "Show Reticulum Q-Chat mentions in the Hub notification panel. Regular unread messages will not create Hub notifications.",
+      "apply_button": "Apply to All Groups",
+      "delivery_description": "Choose how Q-Chat push notifications are delivered to your system.",
+      "delivery_ephemeral": "Use Ephemeral Notifications",
+      "delivery_ephemeral_tooltip": "Ephemeral notifications are gone forever after the preview disappears.",
+      "delivery_native": "Use Push Notifications",
+      "delivery_native_tooltip": "Push notifications go into your OS Notification Manager after the preview disappears.",
+      "delivery_title": "Notification Delivery",
+      "description": "Configure notification preferences that apply to all of your groups at once. Per-section and per-channel overrides are preserved.",
+      "revert_button": "Revert to Defaults",
+      "title": "Notifications",
       "mentions": {
         "description": "Alert me when someone mentions me in a channel.",
         "label": "Mention notifications"
-      },
-      "title": "Notifications"
+      }
     },
     "text_size": {
       "default": {
@@ -271,5 +271,31 @@
     "send_qort": "send QORT",
     "view_profile": "view profile",
     "view_profile_of": "view {{name}}'s profile"
+  },
+  "hosted": {
+    "busy": "The real-time service is busy. Please try again shortly.",
+    "choose_screen": "Choose a screen or window",
+    "connecting": "Connecting to the Hub daemon…",
+    "connection_failed": "The real-time connection failed. Please reconnect and try again.",
+    "invalid_config": "The hosted Hub configuration could not be loaded.",
+    "reconnecting": "Real-time connection lost. Reconnecting…",
+    "request_failed": "The real-time request failed. Please try again.",
+    "request_timeout": "The real-time request timed out. Please try again."
+  },
+  "nuqloud": {
+    "direct_messages": "Direct messages",
+    "dm_empty": "No direct conversations yet.",
+    "dm_invalid_peer": "Enter a valid Qortal address or an exact registered name.",
+    "dm_list": "Conversations",
+    "dm_open": "Open chat",
+    "dm_recipient": "Qortal name or address",
+    "dm_unread": "Unread: {{count}}",
+    "groups": "Groups",
+    "no_groups": "Join a Qortal group to start chatting.",
+    "request_failed": "The chat request could not be completed. Check connection status and try again.",
+    "session_ended": "Your chat session ended. Unlock your wallet or refresh the page.",
+    "unsupported": "This feature is not available in NuQloud yet.",
+    "waiting": "Waiting for NuQloud…",
+    "your_groups": "Your groups"
   }
 }

@@ -21,6 +21,16 @@
     "sign_failed": "Reticulum-keskustelutapahtumaa ei voitu allekirjoittaa",
     "welcome_failed": "Reticulum-tervetuloviestin julkaisu epäonnistui"
   },
+  "context_menu": {
+    "clipboard_permission_denied": "Leikepöydän käyttö epäonnistui",
+    "copy": "Kopioi",
+    "copy_shortcut": "Kopioi\tCtrl+C",
+    "cut": "Leikkaa",
+    "cut_shortcut": "Leikkaa\tCtrl+X",
+    "no_suggestions": "Ei ehdotuksia",
+    "paste": "Liitä",
+    "paste_shortcut": "Liitä\tCtrl+V"
+  },
   "copy_invite_link": "kopioi kutsulinkki",
   "discussion": {
     "choose_emoji": "choose emoji",
@@ -82,16 +92,6 @@
     "unhide": "näytä",
     "until_unhidden": "piilota toistaiseksi"
   },
-  "hosted": {
-    "busy": "Reaaliaikapalvelu on varattu. Yritä hetken kuluttua uudelleen.",
-    "choose_screen": "Valitse näyttö tai ikkuna",
-    "connecting": "Yhdistetään Hub-taustapalveluun…",
-    "connection_failed": "Reaaliaikainen yhteys epäonnistui. Muodosta yhteys uudelleen ja yritä uudestaan.",
-    "invalid_config": "Palvelimella toimivan Hubin asetuksia ei voitu ladata.",
-    "reconnecting": "Reaaliaikainen yhteys katkesi. Yhdistetään uudelleen…",
-    "request_failed": "Reaaliaikainen pyyntö epäonnistui. Yritä uudelleen.",
-    "request_timeout": "Reaaliaikainen pyyntö aikakatkaistiin. Yritä uudelleen."
-  },
   "image_viewer": {
     "actions": "image actions",
     "chat_image": "chat image",
@@ -128,21 +128,12 @@
     "enter_qortal_land": "Siirry Qortal Landiin",
     "return_to_chat": "Palaa keskusteluun"
   },
-  "nuqloud": {
-    "direct_messages": "Yksityisviestit",
-    "dm_empty": "Ei vielä yksityiskeskusteluja.",
-    "dm_invalid_peer": "Anna kelvollinen Qortal-osoite tai täsmällinen rekisteröity nimi.",
-    "dm_list": "Keskustelut",
-    "dm_open": "Avaa keskustelu",
-    "dm_recipient": "Qortal-nimi tai -osoite",
-    "dm_unread": "Lukematta: {{count}}",
-    "groups": "Ryhmät",
-    "no_groups": "Liity Qortal-ryhmään aloittaaksesi keskustelun.",
-    "request_failed": "Keskustelupyyntöä ei voitu suorittaa. Tarkista yhteyden tila ja yritä uudelleen.",
-    "session_ended": "Keskusteluistuntosi päättyi. Avaa lompakkosi lukitus tai päivitä sivu.",
-    "unsupported": "Tämä ominaisuus ei ole vielä käytettävissä NuQloudissa.",
-    "waiting": "Odotetaan NuQloudia…",
-    "your_groups": "Ryhmäsi"
+  "notification": {
+    "mention_special_in_group": "{{sender}} mainitsi kohteen {{target}} ryhmässä {{groupName}}",
+    "mention_you_in_group": "{{sender}} mainitsi sinua ryhmässä {{groupName}}",
+    "reply_you_in_group": "{{sender}} vastasi sinulle ryhmässä {{groupName}}",
+    "someone": "joku",
+    "welcome_joined": "{{name}} liittyi ryhmään {{groupName}}"
   },
   "onboarding": {
     "find_communities": "Etsi yhteisöjä",
@@ -229,15 +220,20 @@
     "nav": {
       "mentions": "Maininnat",
       "messages": "Viestit",
+      "notifications": "Notifications",
       "text_size": "Tekstin koko",
       "threads": "Threads"
     },
     "notifications": {
+      "apply_button": "Apply to All Groups",
+      "delivery_ephemeral_tooltip": "Ephemeral notifications are gone forever after the preview disappears.",
+      "delivery_native_tooltip": "Push notifications go into your OS Notification Manager after the preview disappears.",
       "description": "Näytä Reticulum Q-Chatin maininnat Hubin ilmoituspaneelissa. Tavalliset lukemattomat viestit eivät luo Hub-ilmoituksia.",
       "mentions": {
         "description": "Ilmoita minulle, kun joku mainitsee minut kanavalla.",
         "label": "Mainintojen ilmoitukset"
       },
+      "revert_button": "Revert to Defaults",
       "title": "Ilmoitukset"
     },
     "text_size": {
@@ -271,5 +267,31 @@
     "send_qort": "lähetä QORT",
     "view_profile": "näytä profiili",
     "view_profile_of": "näytä käyttäjän {{name}} profiili"
+  },
+  "hosted": {
+    "busy": "Reaaliaikapalvelu on varattu. Yritä hetken kuluttua uudelleen.",
+    "choose_screen": "Valitse näyttö tai ikkuna",
+    "connecting": "Yhdistetään Hub-taustapalveluun…",
+    "connection_failed": "Reaaliaikainen yhteys epäonnistui. Muodosta yhteys uudelleen ja yritä uudestaan.",
+    "invalid_config": "Palvelimella toimivan Hubin asetuksia ei voitu ladata.",
+    "reconnecting": "Reaaliaikainen yhteys katkesi. Yhdistetään uudelleen…",
+    "request_failed": "Reaaliaikainen pyyntö epäonnistui. Yritä uudelleen.",
+    "request_timeout": "Reaaliaikainen pyyntö aikakatkaistiin. Yritä uudelleen."
+  },
+  "nuqloud": {
+    "direct_messages": "Yksityisviestit",
+    "dm_empty": "Ei vielä yksityiskeskusteluja.",
+    "dm_invalid_peer": "Anna kelvollinen Qortal-osoite tai täsmällinen rekisteröity nimi.",
+    "dm_list": "Keskustelut",
+    "dm_open": "Avaa keskustelu",
+    "dm_recipient": "Qortal-nimi tai -osoite",
+    "dm_unread": "Lukematta: {{count}}",
+    "groups": "Ryhmät",
+    "no_groups": "Liity Qortal-ryhmään aloittaaksesi keskustelun.",
+    "request_failed": "Keskustelupyyntöä ei voitu suorittaa. Tarkista yhteyden tila ja yritä uudelleen.",
+    "session_ended": "Keskusteluistuntosi päättyi. Avaa lompakkosi lukitus tai päivitä sivu.",
+    "unsupported": "Tämä ominaisuus ei ole vielä käytettävissä NuQloudissa.",
+    "waiting": "Odotetaan NuQloudia…",
+    "your_groups": "Ryhmäsi"
   }
 }

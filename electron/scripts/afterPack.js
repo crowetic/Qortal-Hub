@@ -3,10 +3,14 @@ const fs = require('fs');
 const path = require('path');
 const { execSync } = require('child_process');
 const { log, warn } = require('./logger');
+const { verifyWalletPackage } = require('./verify-wallet-package.cjs');
 
 module.exports = async function afterPack(context) {
   const { appOutDir, electronPlatformName } = context;
   const plat = (electronPlatformName || '').toLowerCase();
+
+  const resourcesDir = context.packager.getResourcesDir(appOutDir);
+  verifyWalletPackage(path.join(resourcesDir, 'app.asar'));
 
   const reticulumDir = path.join(appOutDir, 'resources', 'reticulum');
   const reticulumRuntimeDir = path.join(
@@ -20,7 +24,11 @@ module.exports = async function afterPack(context) {
   }
 
   const reticulumExecutables = ['rnsd', 'presence_bridge'];
-  if (plat.includes('linux') || plat.includes('mac') || plat.includes('darwin')) {
+  if (
+    plat.includes('linux') ||
+    plat.includes('mac') ||
+    plat.includes('darwin')
+  ) {
     for (const name of reticulumExecutables) {
       const exePath = path.join(reticulumDir, name);
       if (!fs.existsSync(exePath)) continue;

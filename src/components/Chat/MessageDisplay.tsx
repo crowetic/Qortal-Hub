@@ -10,64 +10,14 @@ import ContentCopyIcon from '@mui/icons-material/ContentCopy';
 import { QORTAL_PROTOCOL } from '../../constants/constants';
 import { ReticulumUserCard } from './ReticulumUserCard';
 import type { ReticulumUserCardData } from './ReticulumUserCard';
-import { openQortalUseGroupLink } from '../../utils/openQortalUseGroupLink';
+import { extractComponents } from '../../utils/qortalLink/parseQortalLink';
+import { openQortalLink } from '../../utils/qortalLink/openQortalLink';
+
+// Moved to utils/qortalLink; still importable from here.
+export { extractComponents };
 
 const stripTrailingQortalLinkPunctuation = (value: string) =>
   value.replace(/[),.;!?]+$/g, '');
-
-// Decode the name once, after splitting the URI into segments. Decoding the
-// whole link would turn escaped route/query delimiters into URL structure.
-const decodeQortalName = (name: string): string => {
-  try {
-    return decodeURIComponent(name);
-  } catch {
-    // Retain compatibility with literal percent signs in unescaped names.
-    return name;
-  }
-};
-
-export const extractComponents = (url: string) => {
-  if (!url || !url.startsWith(QORTAL_PROTOCOL)) {
-    return null;
-  }
-
-  // Skip links starting with "qortal://use-"
-  if (url.startsWith(QORTAL_PROTOCOL + 'use-')) {
-    return null;
-  }
-
-  // Remove protocol prefix
-  url = url.replace(/^qortal:\/\/?/i, '').trim();
-
-  // If nothing meaningful left (e.g., "qortal://", "qortal:////"), return null
-  if (!/[^/]/.test(url)) return null;
-
-  // Split before decoding: escaped separators belong to the route/name, while
-  // a fragment must never become part of a query value or QDN resource name.
-  const hash = url.indexOf('#');
-  const fragment = hash >= 0 ? url.slice(hash) : '';
-  const withoutFragment = hash >= 0 ? url.slice(0, hash) : url;
-  const query = withoutFragment.indexOf('?');
-  const base = query >= 0 ? withoutFragment.slice(0, query) : withoutFragment;
-  const queryString = query >= 0 ? withoutFragment.slice(query + 1) : '';
-  const parts = base.split('/');
-  const service = parts.length > 1 ? parts.shift()!.toUpperCase() : 'WEBSITE';
-  const name = decodeQortalName(parts.shift() ?? '');
-  if (!name) return null;
-  const params = new URLSearchParams(queryString);
-  const identifier = params.get('identifier') || undefined;
-  let remainingQuery = queryString;
-  if (identifier) {
-    params.delete('identifier');
-    remainingQuery = params.toString();
-  }
-  return {
-    service,
-    name,
-    identifier,
-    path: `${parts.join('/')}${remainingQuery ? `?${remainingQuery}` : ''}${fragment}`,
-  };
-};
 
 function processText(input) {
   const linkRegex = /(qortal:\/\/\S+)/g;
@@ -639,29 +589,15 @@ export const MessageDisplay = ({
       return;
     }
     const link = target.closest('a, [data-url]');
-    if (
-      link?.tagName === 'A' &&
-      !link.getAttribute('href')?.startsWith(QORTAL_PROTOCOL)
-    ) {
-      openHttpUrlExternally(link.getAttribute('href'));
-    } else if (
-      link?.getAttribute('data-url') ||
-      link?.getAttribute('href')?.startsWith(QORTAL_PROTOCOL)
-    ) {
-      const url = link.getAttribute('data-url') || link.getAttribute('href');
-
-      try {
-        if (await openQortalUseGroupLink(url)) return;
-      } catch (error) {
-        console.log(error);
-      }
-
-      const res = extractComponents(url);
-      if (res) {
-        const { service, name, identifier, path } = res;
-        executeEvent('addTab', { data: { service, name, identifier, path } });
-        executeEvent('open-apps-mode', {});
-      }
+    if (!link) return;
+    const url = link.getAttribute('data-url') || link.getAttribute('href');
+    if (!url) return;
+    if (!/^qortal:\/\//i.test(url)) {
+      openHttpUrlExternally(url);
+    } else {
+      // Every kind of qortal:// link: a Q-App or website, an app's page, or
+      // a group's link.
+      await openQortalLink(url);
     }
   };
 

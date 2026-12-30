@@ -2,6 +2,8 @@ import { isHostedQappMessage } from '../hosted/qapp-frame';
 import { attachQAppRequestBridge } from '../qortal/qapp-guest-request-bridge';
 import { useCallback, useEffect, useState } from 'react';
 import { executeEvent } from '../utils/events';
+import { isHubLocked } from '../atoms/presence';
+import { hubLockedError } from '../qortal/hubLocked';
 import {
   infoSnackGlobalAtom,
   navigationControllerAtom,
@@ -13,7 +15,6 @@ import { mimeToExtensionMap } from '../utils/memeTypes';
 import i18n from '../i18n/i18n';
 import { useAtomValue, useSetAtom } from 'jotai';
 import { QORTAL_PROTOCOL } from '../constants/constants';
-import { qappRequestTimeout } from '../qortal/qapp-request-timeout';
 import { buildQortalResourceLink } from '../utils/qortalLink';
 import {
   dispatchQAppReticulumRequest,
@@ -30,6 +31,10 @@ import {
 import { normalizeQappIdentityContext } from '../qortal/qapp-identity';
 import { dispatchQAppScreenCaptureRequest } from '../qortal/qapp-screen-capture-request';
 import {
+  isQortPaymentRequest,
+  paymentOutcomeUnknownError,
+} from '../transactions/paymentAnswer';
+import {
   dispatchQAppFileSaveRequest,
   isQAppFileSaveAction,
 } from '../qortal/qapp-file-save-request';
@@ -38,6 +43,12 @@ import {
   dispatchQAppGroupReadRequest,
   isQAppGroupReadAction,
 } from '../qortal/qapp-group-read-request';
+import {
+  invalidSetTabError,
+  tabFromSetTabRequest,
+} from '../qortal/qapp-set-tab';
+import { qappRequestTimeoutMs } from '../qortal/qappRequestTimeout';
+import { trackTabRequest } from '../components/Apps/tabActivity';
 
 export const saveFileInChunks = async (
   blob: Blob,
@@ -148,12 +159,14 @@ class Semaphore {
 let semaphore = new Semaphore(1);
 let reader = new FileReader();
 
-const fileToBase64 = (file) =>
-  new Promise(async (resolve, reject) => {
-    if (!reader) {
-      reader = new FileReader();
-    }
-    await semaphore.acquire();
+const fileToBase64 = async (file) => {
+  // The semaphore is awaited before the promise is built: an async executor
+  // would strand this promise if the acquire threw.
+  if (!reader) {
+    reader = new FileReader();
+  }
+  await semaphore.acquire();
+  return new Promise((resolve, reject) => {
     reader.readAsDataURL(file);
     reader.onload = () => {
       const dataUrl = reader.result;
@@ -176,6 +189,7 @@ const fileToBase64 = (file) =>
       semaphore.release();
     };
   });
+};
 
 export function openIndexedDB() {
   return new Promise((resolve, reject) => {
@@ -582,8 +596,13 @@ export const useQortalMessageListener = (
   appIdentifier,
   nativeViewRef,
   nativeGuestActive,
-  guestDocumentId
+  guestDocumentId,
+  // What the tab is, for app budgets: a private app and a preview of an
+  // unpublished app never use one.
+  tabKind: { isPrivate?: boolean; isPreview?: boolean } = {}
 ) => {
+  const isPrivateApp = !!tabKind.isPrivate;
+  const isPreviewApp = !!tabKind.isPreview;
   const [path, setPath] = useState('');
   const [history, setHistory] = useState({
     customQDNHistoryPaths: [],
@@ -709,10 +728,15 @@ export const useQortalMessageListener = (
       const sendMessageToRuntime = (message, eventPort) => {
         if (!eventPort) return;
 
-        const timeout = qappRequestTimeout(message);
-
         // Build deduplication key for read-only actions
         const isDeduplicable = deduplicableActions.has(message?.action);
+        // Long enough for an approval and the work after it, and never less
+        // than the app itself waits.
+        const timeout = qappRequestTimeoutMs(
+          message?.action,
+          message?.payload,
+          isDeduplicable
+        );
         let requestKey = '';
         if (isDeduplicable) {
           requestKey = `${message.action}-${JSON.stringify(message.payload || {})}`;
@@ -791,16 +815,25 @@ export const useQortalMessageListener = (
                           name: appName,
                           service: appService,
                           tabId,
+                          // A private app, a preview or an app in Dev Mode
+                          // never uses an app budget.
+                          ...(isPrivateApp ? { isPrivate: true } : {}),
+                          ...(isPreviewApp ? { isPreview: true } : {}),
+                          ...(isDevMode ? { isDevMode: true } : {}),
                         }
                       );
+
+        // The tab stays awake until Hub answers (tabSleep.ts): an approval
+        // window, a publish or a payment is never cut short by a sleep.
+        trackTabRequest(tabId, requestPromise);
 
         // Store the promise for deduplication
         if (isDeduplicable) {
           pendingRequests.set(requestKey, requestPromise);
-          requestPromise.then(
-            () => pendingRequests.delete(requestKey),
-            () => pendingRequests.delete(requestKey)
-          );
+          // Forget it once settled. A failure reaches the app below, so the
+          // cleanup must not leave a rejected promise of its own behind.
+          const forget = () => pendingRequests.delete(requestKey);
+          requestPromise.then(forget, forget);
         }
 
         requestPromise
@@ -835,7 +868,12 @@ export const useQortalMessageListener = (
             console.error('Failed qortalRequest', error);
             eventPort.postMessage({
               result: null,
-              error: serializeQortalRequestError(error),
+              error: serializeQortalRequestError(
+                // Hub stopped waiting, yet the payment may still go through.
+                isQortPaymentRequest(message?.payload)
+                  ? paymentOutcomeUnknownError()
+                  : error
+              ),
             });
           });
       };
@@ -855,12 +893,21 @@ export const useQortalMessageListener = (
         if (!eventPort) return;
 
         try {
-          await saveFile(event.data, null, true, {
-            openSnackGlobal,
-            setOpenSnackGlobal,
-            infoSnackCustom,
-            setInfoSnackCustom,
-          });
+          await trackTabRequest(
+            tabId,
+            saveFile(
+              event.data,
+              null,
+              true,
+              {
+                openSnackGlobal,
+                setOpenSnackGlobal,
+                infoSnackCustom,
+                setInfoSnackCustom,
+              },
+              { name: appName, service: appService, tabId }
+            )
+          );
           eventPort.postMessage({
             result: true,
             error: null,
@@ -953,9 +1000,23 @@ export const useQortalMessageListener = (
         if (event.ports[0]) {
           event.ports[0].postMessage({ result: true, error: null });
         }
+      } else if (event?.data?.action === 'SET_TAB' && isHubLocked()) {
+        // No tab opens behind the lock screen.
+        event.ports[0]?.postMessage({
+          result: null,
+          error: serializeQortalRequestError(hubLockedError()),
+        });
       } else if (event?.data?.action === 'SET_TAB' && !isDevMode) {
+        const tab = tabFromSetTabRequest(event?.data?.payload);
+        if (!tab) {
+          event.ports[0]?.postMessage({
+            result: null,
+            error: serializeQortalRequestError(invalidSetTabError()),
+          });
+          return;
+        }
         executeEvent('addTab', {
-          data: event?.data?.payload,
+          data: tab,
         });
         const reply = {
           action: 'SET_TAB_SUCCESS',
@@ -997,6 +1058,8 @@ export const useQortalMessageListener = (
     };
   }, [
     isDevMode,
+    isPrivateApp,
+    isPreviewApp,
     appName,
     appService,
     tabId,

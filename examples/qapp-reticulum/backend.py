@@ -187,7 +187,9 @@ def main():
     destination.set_link_established_callback(
         lambda link: threading.Thread(target=serve_link, args=(link,), daemon=True).start()
     )
-    destination.announce()
+    # RNS 1.6.2 otherwise queues the first stamp and returns before discovery.
+    # Only advertise readiness once the initial announcement has been sent.
+    destination.announce(send=False).send()
     print(f"Destination: {RNS.prettyhexrep(destination.hash)}")
     while True:
         time.sleep(60)

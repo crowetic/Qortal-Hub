@@ -21,6 +21,16 @@
     "sign_failed": "无法签名 Reticulum 聊天事件",
     "welcome_failed": "Reticulum 欢迎消息发布失败"
   },
+  "context_menu": {
+    "clipboard_permission_denied": "无法访问剪贴板",
+    "copy": "复制",
+    "copy_shortcut": "复制\tCtrl+C",
+    "cut": "剪切",
+    "cut_shortcut": "剪切\tCtrl+X",
+    "no_suggestions": "无建议",
+    "paste": "粘贴",
+    "paste_shortcut": "粘贴\tCtrl+V"
+  },
   "copy_invite_link": "复制邀请链接",
   "discussion": {
     "choose_emoji": "choose emoji",
@@ -82,16 +92,6 @@
     "unhide": "取消隐藏",
     "until_unhidden": "隐藏至手动取消"
   },
-  "hosted": {
-    "busy": "实时服务繁忙，请稍后重试。",
-    "choose_screen": "选择屏幕或窗口",
-    "connecting": "正在连接Hub守护进程…",
-    "connection_failed": "实时连接失败。请重新连接后再试。",
-    "invalid_config": "无法加载托管Hub的配置。",
-    "reconnecting": "实时连接已断开。正在重新连接…",
-    "request_failed": "实时请求失败，请重试。",
-    "request_timeout": "实时请求超时，请重试。"
-  },
   "image_viewer": {
     "actions": "image actions",
     "chat_image": "chat image",
@@ -128,21 +128,12 @@
     "enter_qortal_land": "进入 Qortal Land",
     "return_to_chat": "返回聊天"
   },
-  "nuqloud": {
-    "direct_messages": "私信",
-    "dm_empty": "暂无私信会话。",
-    "dm_invalid_peer": "请输入有效的Qortal地址或准确的注册名称。",
-    "dm_list": "会话",
-    "dm_open": "打开聊天",
-    "dm_recipient": "Qortal名称或地址",
-    "dm_unread": "未读：{{count}}",
-    "groups": "群组",
-    "no_groups": "加入Qortal群组以开始聊天。",
-    "request_failed": "无法完成聊天请求。请检查连接状态后重试。",
-    "session_ended": "聊天会话已结束。请解锁钱包或刷新页面。",
-    "unsupported": "NuQloud暂不支持此功能。",
-    "waiting": "正在等待NuQloud…",
-    "your_groups": "你的群组"
+  "notification": {
+    "mention_special_in_group": "{{sender}}在{{groupName}}中提到了{{target}}",
+    "mention_you_in_group": "{{sender}}在{{groupName}}中提到了你",
+    "reply_you_in_group": "{{sender}}在{{groupName}}中回复了你",
+    "someone": "有人",
+    "welcome_joined": "{{name}}加入了{{groupName}}群组"
   },
   "onboarding": {
     "find_communities": "寻找社区",
@@ -229,15 +220,20 @@
     "nav": {
       "mentions": "提及",
       "messages": "消息",
+      "notifications": "Notifications",
       "text_size": "文字大小",
       "threads": "Threads"
     },
     "notifications": {
+      "apply_button": "Apply to All Groups",
+      "delivery_ephemeral_tooltip": "Ephemeral notifications are gone forever after the preview disappears.",
+      "delivery_native_tooltip": "Push notifications go into your OS Notification Manager after the preview disappears.",
       "description": "在 Hub 通知面板中显示 Reticulum Q-Chat 的提及。普通未读消息不会产生 Hub 通知。",
       "mentions": {
         "description": "当有人在频道中提及我时通知我。",
         "label": "提及通知"
       },
+      "revert_button": "Revert to Defaults",
       "title": "通知"
     },
     "text_size": {
@@ -271,5 +267,31 @@
     "send_qort": "发送 QORT",
     "view_profile": "查看资料",
     "view_profile_of": "查看 {{name}} 的资料"
+  },
+  "hosted": {
+    "busy": "实时服务繁忙，请稍后重试。",
+    "choose_screen": "选择屏幕或窗口",
+    "connecting": "正在连接Hub守护进程…",
+    "connection_failed": "实时连接失败。请重新连接后再试。",
+    "invalid_config": "无法加载托管Hub的配置。",
+    "reconnecting": "实时连接已断开。正在重新连接…",
+    "request_failed": "实时请求失败，请重试。",
+    "request_timeout": "实时请求超时，请重试。"
+  },
+  "nuqloud": {
+    "direct_messages": "私信",
+    "dm_empty": "暂无私信会话。",
+    "dm_invalid_peer": "请输入有效的Qortal地址或准确的注册名称。",
+    "dm_list": "会话",
+    "dm_open": "打开聊天",
+    "dm_recipient": "Qortal名称或地址",
+    "dm_unread": "未读：{{count}}",
+    "groups": "群组",
+    "no_groups": "加入Qortal群组以开始聊天。",
+    "request_failed": "无法完成聊天请求。请检查连接状态后重试。",
+    "session_ended": "聊天会话已结束。请解锁钱包或刷新页面。",
+    "unsupported": "NuQloud暂不支持此功能。",
+    "waiting": "正在等待NuQloud…",
+    "your_groups": "你的群组"
   }
 }

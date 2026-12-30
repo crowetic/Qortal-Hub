@@ -314,7 +314,15 @@ function Chat() {
                 authority.groupId === groupId && authority.isAdmin
               }
               reticulumChannelAccessReady={authority.groupId === groupId}
-              handleNewEncryptionNotification={() => {}}
+              notificationReticulumChannelId={undefined}
+              notificationReticulumMessageId={undefined}
+              onReticulumChannelSelected={undefined}
+              onReticulumNotificationHandled={undefined}
+              onGroupCallClick={undefined}
+              onQortalLandClick={undefined}
+              onThreadsClick={undefined}
+              reticulumReadEntryToken={undefined}
+              onReticulumCalendarOpenChange={undefined}
               hide={false}
               hideView={false}
               handleSecretKeyCreationInProgress={() => {}}

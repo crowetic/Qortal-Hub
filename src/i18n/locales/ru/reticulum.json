@@ -21,6 +21,16 @@
     "sign_failed": "Не удалось подписать событие чата Reticulum",
     "welcome_failed": "Не удалось опубликовать приветствие Reticulum"
   },
+  "context_menu": {
+    "clipboard_permission_denied": "Невозможно получить доступ к буферу обмена",
+    "copy": "Копировать",
+    "copy_shortcut": "Копировать\tCtrl+C",
+    "cut": "Вырезать",
+    "cut_shortcut": "Вырезать\tCtrl+X",
+    "no_suggestions": "Нет предложений",
+    "paste": "Вставить",
+    "paste_shortcut": "Вставить\tCtrl+V"
+  },
   "copy_invite_link": "скопировать ссылку-приглашение",
   "discussion": {
     "choose_emoji": "choose emoji",
@@ -82,16 +92,6 @@
     "unhide": "показать",
     "until_unhidden": "скрыть до отмены"
   },
-  "hosted": {
-    "busy": "Сервис связи в реальном времени занят. Повторите попытку чуть позже.",
-    "choose_screen": "Выберите экран или окно",
-    "connecting": "Подключение к демону Hub…",
-    "connection_failed": "Не удалось установить соединение в реальном времени. Подключитесь заново и повторите попытку.",
-    "invalid_config": "Не удалось загрузить настройки размещённого Hub.",
-    "reconnecting": "Соединение в реальном времени потеряно. Переподключение…",
-    "request_failed": "Запрос в реальном времени не выполнен. Повторите попытку.",
-    "request_timeout": "Время ожидания запроса в реальном времени истекло. Повторите попытку."
-  },
   "image_viewer": {
     "actions": "image actions",
     "chat_image": "chat image",
@@ -128,21 +128,12 @@
     "enter_qortal_land": "Войти в Qortal Land",
     "return_to_chat": "Вернуться в чат"
   },
-  "nuqloud": {
-    "direct_messages": "Личные сообщения",
-    "dm_empty": "Личных бесед пока нет.",
-    "dm_invalid_peer": "Введите действительный адрес Qortal или точное зарегистрированное имя.",
-    "dm_list": "Беседы",
-    "dm_open": "Открыть чат",
-    "dm_recipient": "Имя или адрес Qortal",
-    "dm_unread": "Непрочитано: {{count}}",
-    "groups": "Группы",
-    "no_groups": "Вступите в группу Qortal, чтобы начать общение.",
-    "request_failed": "Не удалось выполнить запрос чата. Проверьте подключение и повторите попытку.",
-    "session_ended": "Сеанс чата завершён. Разблокируйте кошелёк или обновите страницу.",
-    "unsupported": "Эта функция пока недоступна в NuQloud.",
-    "waiting": "Ожидание NuQloud…",
-    "your_groups": "Ваши группы"
+  "notification": {
+    "mention_special_in_group": "{{sender}} упомянул {{target}} в {{groupName}}",
+    "mention_you_in_group": "{{sender}} упомянул вас в {{groupName}}",
+    "reply_you_in_group": "{{sender}} ответил вам в {{groupName}}",
+    "someone": "кто-то",
+    "welcome_joined": "{{name}} присоединился к группе {{groupName}}"
   },
   "onboarding": {
     "find_communities": "Найти сообщества",
@@ -229,15 +220,20 @@
     "nav": {
       "mentions": "Упоминания",
       "messages": "Сообщения",
+      "notifications": "Notifications",
       "text_size": "Размер текста",
       "threads": "Threads"
     },
     "notifications": {
+      "apply_button": "Apply to All Groups",
+      "delivery_ephemeral_tooltip": "Ephemeral notifications are gone forever after the preview disappears.",
+      "delivery_native_tooltip": "Push notifications go into your OS Notification Manager after the preview disappears.",
       "description": "Показывать упоминания из Reticulum Q-Chat на панели уведомлений Hub. Обычные непрочитанные сообщения не создают уведомлений Hub.",
       "mentions": {
         "description": "Уведомлять меня, когда кто-то упоминает меня в канале.",
         "label": "Уведомления об упоминаниях"
       },
+      "revert_button": "Revert to Defaults",
       "title": "Уведомления"
     },
     "text_size": {
@@ -271,5 +267,31 @@
     "send_qort": "отправить QORT",
     "view_profile": "открыть профиль",
     "view_profile_of": "открыть профиль {{name}}"
+  },
+  "hosted": {
+    "busy": "Сервис связи в реальном времени занят. Повторите попытку чуть позже.",
+    "choose_screen": "Выберите экран или окно",
+    "connecting": "Подключение к демону Hub…",
+    "connection_failed": "Не удалось установить соединение в реальном времени. Подключитесь заново и повторите попытку.",
+    "invalid_config": "Не удалось загрузить настройки размещённого Hub.",
+    "reconnecting": "Соединение в реальном времени потеряно. Переподключение…",
+    "request_failed": "Запрос в реальном времени не выполнен. Повторите попытку.",
+    "request_timeout": "Время ожидания запроса в реальном времени истекло. Повторите попытку."
+  },
+  "nuqloud": {
+    "direct_messages": "Личные сообщения",
+    "dm_empty": "Личных бесед пока нет.",
+    "dm_invalid_peer": "Введите действительный адрес Qortal или точное зарегистрированное имя.",
+    "dm_list": "Беседы",
+    "dm_open": "Открыть чат",
+    "dm_recipient": "Имя или адрес Qortal",
+    "dm_unread": "Непрочитано: {{count}}",
+    "groups": "Группы",
+    "no_groups": "Вступите в группу Qortal, чтобы начать общение.",
+    "request_failed": "Не удалось выполнить запрос чата. Проверьте подключение и повторите попытку.",
+    "session_ended": "Сеанс чата завершён. Разблокируйте кошелёк или обновите страницу.",
+    "unsupported": "Эта функция пока недоступна в NuQloud.",
+    "waiting": "Ожидание NuQloud…",
+    "your_groups": "Ваши группы"
   }
 }

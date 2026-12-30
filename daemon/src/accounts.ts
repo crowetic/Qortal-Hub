@@ -217,7 +217,7 @@ export class AccountWorker {
       identityPath: () => path.join(directory, 'presence-bridge.identity'),
       instanceIndex: () => 0,
       logPath: () => path.join(directory, 'reticulum.log'),
-      sourceEnvironment: () => ({}),
+      sourceEnvironment: () => ({ QORTAL_HOSTED_RNS_COMPAT: '1' }),
       launch: (script, args) => ({
         cmd: config.python,
         args: ['-u', script, ...args],

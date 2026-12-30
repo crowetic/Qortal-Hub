@@ -156,7 +156,7 @@ async function until(fn, message, ms = 30000) {
 
 test(
   'browser wallet proof works without External Auth: real Reticulum chat, DM, calls, resources and isolation',
-  { timeout: 150000 },
+  { timeout: 450000 },
   async () => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-hosted-'));
     const wallets = [wallet(), wallet()];
@@ -259,7 +259,8 @@ test(
         });
       await until(
         () => /Destination: <[0-9a-f]{32}>/.test(backendOutput),
-        'Q-App backend announce: ' + backendOutput
+        'Q-App backend announce: ' + backendOutput,
+        150000 // Cold Reticulum identities generate their first stamp.
       );
       const destination = backendOutput.match(
         /Destination: <([0-9a-f]{32})>/
@@ -379,10 +380,13 @@ test(
             signature: signature(c.wallet, fields),
           });
         }
-        return (await a.rpc('presence:getOnlineAddresses')).includes(
-          b.wallet.address
+        // Either cold account can finish its stamp first. Wait for both
+        // peers to verify each other before sending the first group event.
+        return (
+          (await a.rpc('presence:getOnlineAddresses')).includes(b.wallet.address) &&
+          (await b.rpc('presence:getOnlineAddresses')).includes(a.wallet.address)
         );
-      }, 'verified presence');
+      }, 'verified presence', 150000);
       await assert.rejects(
         a.rpc(
           'reticulumChat:getDirectHistory',
@@ -424,7 +428,8 @@ test(
           (await b.rpc('reticulumChat:getHistory', 716, 'general', 10)).some(
             (e) => e.eventId === event.eventId
           ),
-        'real group delivery'
+        'real group delivery',
+        90000
       );
       const dm = {
         eventId: randomUUID(),

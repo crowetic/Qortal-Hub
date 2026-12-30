@@ -21,6 +21,16 @@
     "sign_failed": "Impossible de signer l'événement du chat Reticulum",
     "welcome_failed": "Échec de la publication du message de bienvenue Reticulum"
   },
+  "context_menu": {
+    "clipboard_permission_denied": "Impossible d'accéder au presse-papiers",
+    "copy": "Copier",
+    "copy_shortcut": "Copier\tCtrl+C",
+    "cut": "Couper",
+    "cut_shortcut": "Couper\tCtrl+X",
+    "no_suggestions": "Aucune suggestion",
+    "paste": "Coller",
+    "paste_shortcut": "Coller\tCtrl+V"
+  },
   "copy_invite_link": "copier le lien d'invitation",
   "discussion": {
     "choose_emoji": "choose emoji",
@@ -82,16 +92,6 @@
     "unhide": "afficher",
     "until_unhidden": "masquer jusqu'à réaffichage"
   },
-  "hosted": {
-    "busy": "Le service en temps réel est occupé. Veuillez réessayer dans un instant.",
-    "choose_screen": "Choisir un écran ou une fenêtre",
-    "connecting": "Connexion au démon Hub…",
-    "connection_failed": "La connexion en temps réel a échoué. Reconnectez-vous et réessayez.",
-    "invalid_config": "Impossible de charger la configuration du Hub hébergé.",
-    "reconnecting": "Connexion en temps réel perdue. Reconnexion…",
-    "request_failed": "La requête en temps réel a échoué. Veuillez réessayer.",
-    "request_timeout": "La requête en temps réel a expiré. Veuillez réessayer."
-  },
   "image_viewer": {
     "actions": "image actions",
     "chat_image": "chat image",
@@ -128,21 +128,12 @@
     "enter_qortal_land": "Entrer dans Qortal Land",
     "return_to_chat": "Retour au chat"
   },
-  "nuqloud": {
-    "direct_messages": "Messages privés",
-    "dm_empty": "Aucune conversation privée pour le moment.",
-    "dm_invalid_peer": "Saisissez une adresse Qortal valide ou un nom enregistré exact.",
-    "dm_list": "Conversations",
-    "dm_open": "Ouvrir le chat",
-    "dm_recipient": "Nom ou adresse Qortal",
-    "dm_unread": "Non lus : {{count}}",
-    "groups": "Groupes",
-    "no_groups": "Rejoignez un groupe Qortal pour commencer à discuter.",
-    "request_failed": "La demande de discussion a échoué. Vérifiez la connexion et réessayez.",
-    "session_ended": "Votre session de discussion est terminée. Déverrouillez votre portefeuille ou actualisez la page.",
-    "unsupported": "Cette fonctionnalité n’est pas encore disponible dans NuQloud.",
-    "waiting": "En attente de NuQloud…",
-    "your_groups": "Vos groupes"
+  "notification": {
+    "mention_special_in_group": "{{sender}} a mentionné {{target}} dans {{groupName}}",
+    "mention_you_in_group": "{{sender}} vous a mentionné dans {{groupName}}",
+    "reply_you_in_group": "{{sender}} vous a répondu dans {{groupName}}",
+    "someone": "quelqu'un",
+    "welcome_joined": "{{name}} a rejoint le groupe {{groupName}}"
   },
   "onboarding": {
     "find_communities": "Trouver des communautés",
@@ -229,15 +220,20 @@
     "nav": {
       "mentions": "Mentions",
       "messages": "Messages",
+      "notifications": "Notifications",
       "text_size": "Taille du texte",
       "threads": "Threads"
     },
     "notifications": {
+      "apply_button": "Apply to All Groups",
+      "delivery_ephemeral_tooltip": "Ephemeral notifications are gone forever after the preview disappears.",
+      "delivery_native_tooltip": "Push notifications go into your OS Notification Manager after the preview disappears.",
       "description": "Afficher les mentions de Reticulum Q-Chat dans le panneau de notifications du Hub. Les messages non lus ordinaires ne créent pas de notifications du Hub.",
       "mentions": {
         "description": "M'alerter lorsque quelqu'un me mentionne dans un canal.",
         "label": "Notifications de mention"
       },
+      "revert_button": "Revert to Defaults",
       "title": "Notifications"
     },
     "text_size": {
@@ -271,5 +267,31 @@
     "send_qort": "envoyer des QORT",
     "view_profile": "voir le profil",
     "view_profile_of": "voir le profil de {{name}}"
+  },
+  "hosted": {
+    "busy": "Le service en temps réel est occupé. Veuillez réessayer dans un instant.",
+    "choose_screen": "Choisir un écran ou une fenêtre",
+    "connecting": "Connexion au démon Hub…",
+    "connection_failed": "La connexion en temps réel a échoué. Reconnectez-vous et réessayez.",
+    "invalid_config": "Impossible de charger la configuration du Hub hébergé.",
+    "reconnecting": "Connexion en temps réel perdue. Reconnexion…",
+    "request_failed": "La requête en temps réel a échoué. Veuillez réessayer.",
+    "request_timeout": "La requête en temps réel a expiré. Veuillez réessayer."
+  },
+  "nuqloud": {
+    "direct_messages": "Messages privés",
+    "dm_empty": "Aucune conversation privée pour le moment.",
+    "dm_invalid_peer": "Saisissez une adresse Qortal valide ou un nom enregistré exact.",
+    "dm_list": "Conversations",
+    "dm_open": "Ouvrir le chat",
+    "dm_recipient": "Nom ou adresse Qortal",
+    "dm_unread": "Non lus : {{count}}",
+    "groups": "Groupes",
+    "no_groups": "Rejoignez un groupe Qortal pour commencer à discuter.",
+    "request_failed": "La demande de discussion a échoué. Vérifiez la connexion et réessayez.",
+    "session_ended": "Votre session de discussion est terminée. Déverrouillez votre portefeuille ou actualisez la page.",
+    "unsupported": "Cette fonctionnalité n’est pas encore disponible dans NuQloud.",
+    "waiting": "En attente de NuQloud…",
+    "your_groups": "Vos groupes"
   }
 }

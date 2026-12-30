@@ -4,6 +4,7 @@
   "copyright": "Copyright © 2021 - 2025 Qortal",
   "compression": "normal",
   "asar": true,
+  "afterPack": "scripts/afterPack.js",
   "extraResources": [
     {
       "from": "resources/private-transport",
@@ -39,6 +40,11 @@
       "to": "reticulum/mesh-network.passphrase"
     },
     {
+      "from": "resources/ffmpeg",
+      "to": "ffmpeg",
+      "filter": ["win-x64/**/*"]
+    },
+    {
       "from": "resources/reticulum",
       "to": "reticulum",
       "filter": [
@@ -57,16 +63,27 @@
       ]
     }
   ],
-  "files": ["assets/**/*", "build/**/*", "capacitor.config.*", "app/**/*"],
+  "files": [
+    "assets/**/*",
+    "build/**/*",
+    "capacitor.config.*",
+    "app/**/*",
+    "!node_modules/@node-llama-cpp/*cuda*/**",
+    "!node_modules/@node-llama-cpp/win-arm64/**",
+    "!node_modules/node-llama-cpp/llama/gitRelease.bundle",
+    "!node_modules/node-llama-cpp/templates/**"
+  ],
   "asarUnpack": [
     "**/*.node",
+    "build/src/monero-wallet.worker.js",
     "node_modules/@img/sharp-*/**/*",
     "node_modules/bindings/**/*",
     "node_modules/file-uri-to-path/**/*",
     "build/src/ed25519-verify.worker.js",
     "build/src/reticulum-chat.worker.js",
     "build/src/reticulum-resource.worker.js",
-    "build/src/reticulum-media.worker.js"
+    "build/src/reticulum-media.worker.js",
+    "node_modules/@node-llama-cpp/**/*"
   ],
   "win": {
     "legalTrademarks": "QORTAL.ORG",

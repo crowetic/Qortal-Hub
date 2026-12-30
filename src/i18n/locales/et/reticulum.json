@@ -21,6 +21,16 @@
     "sign_failed": "Reticulumi vestluse sündmust ei õnnestunud allkirjastada",
     "welcome_failed": "Reticulumi tervituse avaldamine ebaõnnestus"
   },
+  "context_menu": {
+    "clipboard_permission_denied": "Lõikepuhvurile puudub juurdepääs",
+    "copy": "Kopeeri",
+    "copy_shortcut": "Kopeeri\tCtrl+C",
+    "cut": "Lõika",
+    "cut_shortcut": "Lõika\tCtrl+X",
+    "no_suggestions": "Soovitusi pole",
+    "paste": "Kleebi",
+    "paste_shortcut": "Kleebi\tCtrl+V"
+  },
   "copy_invite_link": "kopeeri kutselink",
   "discussion": {
     "choose_emoji": "choose emoji",
@@ -82,16 +92,6 @@
     "unhide": "kuva",
     "until_unhidden": "peida kuni uuesti kuvamiseni"
   },
-  "hosted": {
-    "busy": "Reaalajateenus on hõivatud. Palun proovi veidi aja pärast uuesti.",
-    "choose_screen": "Vali ekraan või aken",
-    "connecting": "Ühenduse loomine Hubi deemoniga…",
-    "connection_failed": "Reaalajaühendus ebaõnnestus. Ühenda uuesti ja proovi veel kord.",
-    "invalid_config": "Majutatud Hubi seadistust ei saanud laadida.",
-    "reconnecting": "Reaalajaühendus katkes. Ühendan uuesti…",
-    "request_failed": "Reaalajapäring ebaõnnestus. Palun proovi uuesti.",
-    "request_timeout": "Reaalajapäring aegus. Palun proovi uuesti."
-  },
   "image_viewer": {
     "actions": "image actions",
     "chat_image": "chat image",
@@ -128,21 +128,12 @@
     "enter_qortal_land": "Sisene Qortal Landi",
     "return_to_chat": "Tagasi vestlusesse"
   },
-  "nuqloud": {
-    "direct_messages": "Privaatsõnumid",
-    "dm_empty": "Privaatvestlusi veel pole.",
-    "dm_invalid_peer": "Sisesta kehtiv Qortali aadress või täpne registreeritud nimi.",
-    "dm_list": "Vestlused",
-    "dm_open": "Ava vestlus",
-    "dm_recipient": "Qortali nimi või aadress",
-    "dm_unread": "Lugemata: {{count}}",
-    "groups": "Grupid",
-    "no_groups": "Vestlemise alustamiseks liitu Qortali grupiga.",
-    "request_failed": "Vestluspäringut ei saanud lõpule viia. Kontrolli ühenduse olekut ja proovi uuesti.",
-    "session_ended": "Sinu vestlusseanss lõppes. Ava rahakott või värskenda lehte.",
-    "unsupported": "See funktsioon pole NuQloudis veel saadaval.",
-    "waiting": "NuQloudi ootel…",
-    "your_groups": "Sinu grupid"
+  "notification": {
+    "mention_special_in_group": "{{sender}} mainis grupis {{groupName}} sihtrühma {{target}}",
+    "mention_you_in_group": "{{sender}} mainis sind grupis {{groupName}}",
+    "reply_you_in_group": "{{sender}} vastas sulle grupis {{groupName}}",
+    "someone": "keegi",
+    "welcome_joined": "{{name}} liitus grupiga {{groupName}}"
   },
   "onboarding": {
     "find_communities": "Leia kogukondi",
@@ -229,15 +220,20 @@
     "nav": {
       "mentions": "Mainimised",
       "messages": "Sõnumid",
+      "notifications": "Notifications",
       "text_size": "Teksti suurus",
       "threads": "Threads"
     },
     "notifications": {
+      "apply_button": "Apply to All Groups",
+      "delivery_ephemeral_tooltip": "Ephemeral notifications are gone forever after the preview disappears.",
+      "delivery_native_tooltip": "Push notifications go into your OS Notification Manager after the preview disappears.",
       "description": "Näita Reticulum Q-Chati mainimisi Hubi teavituspaneelil. Tavalised lugemata sõnumid Hubi teavitusi ei tekita.",
       "mentions": {
         "description": "Teavita mind, kui keegi mind kanalis mainib.",
         "label": "Mainimiste teavitused"
       },
+      "revert_button": "Revert to Defaults",
       "title": "Teavitused"
     },
     "text_size": {
@@ -271,5 +267,31 @@
     "send_qort": "saada QORT",
     "view_profile": "vaata profiili",
     "view_profile_of": "vaata kasutaja {{name}} profiili"
+  },
+  "hosted": {
+    "busy": "Reaalajateenus on hõivatud. Palun proovi veidi aja pärast uuesti.",
+    "choose_screen": "Vali ekraan või aken",
+    "connecting": "Ühenduse loomine Hubi deemoniga…",
+    "connection_failed": "Reaalajaühendus ebaõnnestus. Ühenda uuesti ja proovi veel kord.",
+    "invalid_config": "Majutatud Hubi seadistust ei saanud laadida.",
+    "reconnecting": "Reaalajaühendus katkes. Ühendan uuesti…",
+    "request_failed": "Reaalajapäring ebaõnnestus. Palun proovi uuesti.",
+    "request_timeout": "Reaalajapäring aegus. Palun proovi uuesti."
+  },
+  "nuqloud": {
+    "direct_messages": "Privaatsõnumid",
+    "dm_empty": "Privaatvestlusi veel pole.",
+    "dm_invalid_peer": "Sisesta kehtiv Qortali aadress või täpne registreeritud nimi.",
+    "dm_list": "Vestlused",
+    "dm_open": "Ava vestlus",
+    "dm_recipient": "Qortali nimi või aadress",
+    "dm_unread": "Lugemata: {{count}}",
+    "groups": "Grupid",
+    "no_groups": "Vestlemise alustamiseks liitu Qortali grupiga.",
+    "request_failed": "Vestluspäringut ei saanud lõpule viia. Kontrolli ühenduse olekut ja proovi uuesti.",
+    "session_ended": "Sinu vestlusseanss lõppes. Ava rahakott või värskenda lehte.",
+    "unsupported": "See funktsioon pole NuQloudis veel saadaval.",
+    "waiting": "NuQloudi ootel…",
+    "your_groups": "Sinu grupid"
   }
 }

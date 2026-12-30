@@ -9,6 +9,12 @@ import runpy
 import sys
 import threading
 
+import RNS
+
+# Match the hosted account bridges before starting the shared transport.
+RNS.Transport.STAMPS_ENFORCED = False
+RNS.Transport.LR_STAMPS_ENFORCED = False
+
 
 def watch_owner():
     try:

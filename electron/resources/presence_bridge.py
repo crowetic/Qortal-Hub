@@ -39,6 +39,12 @@ if str(os.environ.get("QORTAL_PYTHON_DIAGNOSTICS", "")).strip().lower() in {
         pass
 
 import RNS
+
+# Hosted accounts emit stamps but still receive from pre-stamp clients.
+if os.environ.get("QORTAL_HOSTED_RNS_COMPAT") == "1":
+    RNS.Transport.STAMPS_ENFORCED = False
+    RNS.Transport.LR_STAMPS_ENFORCED = False
+
 from RNS.Buffer import RawChannelWriter
 from RNS.vendor import umsgpack
 

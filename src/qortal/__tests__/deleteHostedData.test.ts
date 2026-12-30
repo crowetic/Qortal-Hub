@@ -210,13 +210,36 @@ describe('deleteHostedData', () => {
     });
   });
 
+  it('records a failure for a service that is not one, and asks the node nothing', async () => {
+    simulatePermission(true);
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+
+    const item = { ...makeItem(1), service: 'app' };
+    const result = await deleteHostedData({ hostedData: [item] }, false);
+
+    expect(result).toEqual({
+      deletedCount: 0,
+      failedCount: 1,
+      failures: [
+        {
+          ...item,
+          status: 0,
+          error: 'question:message.error.invalid_service',
+        },
+      ],
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   // ── Mixed outcomes ────────────────────────────────────────────────────────
 
   it('correctly separates successes and failures in a mixed batch', async () => {
     simulatePermission(true);
     vi.stubGlobal(
       'fetch',
-      vi.fn()
+      vi
+        .fn()
         .mockResolvedValueOnce({ ok: true, status: 200 }) // item 1: ok
         .mockResolvedValueOnce({
           ok: false,
@@ -271,10 +294,7 @@ describe('deleteHostedData', () => {
     const mockFetch = vi.fn().mockResolvedValue({ ok: true, status: 200 });
     vi.stubGlobal('fetch', mockFetch);
 
-    await deleteHostedData(
-      { hostedData: [makeItem(1), makeItem(2)] },
-      false
-    );
+    await deleteHostedData({ hostedData: [makeItem(1), makeItem(2)] }, false);
 
     expect(mockFetch).toHaveBeenCalledTimes(2);
     expect(mockFetch).toHaveBeenCalledWith(

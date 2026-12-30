@@ -31,8 +31,8 @@ const output = path.join(
 );
 
 fs.mkdirSync(outputDir, { recursive: true });
-// Container bind mounts can make Git reject repository ownership. Hosted package
-// metadata records source provenance; sidecar compilation needs no VCS I/O.
+// Container bind mounts can make Git reject repository ownership. The desktop
+// build receipt records source provenance; sidecar compilation needs no VCS I/O.
 const buildArguments = [
   'build',
   '-buildvcs=false',

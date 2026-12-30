@@ -338,3 +338,28 @@ and now supplies the current renderer with runtime configuration. Without
 `hub-config.json`, the normal renderer startup remains available; desktop
 startup uses its native preload. Publishing source does not deploy a hosted site
 or restart its daemon.
+
+## Hosted Reticulum and web6-migration
+
+The hosted daemon uses RNS 1.6.2. Run `npm run setup:reticulum --prefix daemon`
+in a fresh release environment. Keep the existing network identity, account
+data and custom RNS interfaces. The older 1.5.5 Link patch is version-specific
+and must stay out of the 1.6.2 environment. The shared process and hosted
+account bridges emit stamps and accept older unstamped announcements and link
+requests. This reduces inbound spam filtering during the transition. Do not
+set `enforce_stamps = yes` in the custom configuration during this period.
+Cold identities can take minutes to announce. Check peer discovery and actual
+message delivery as well as the API health endpoint and browser challenges.
+
+On web6-migration the two static roots are
+`/srv/web6-frontends/go.qortal.link` and `/srv/web6-frontends/hub.qortal.link`.
+Use the same verified GO archive and Hub www files as on web4 and web-lsk.
+Preserve hub-config.json, install assets before HTML and keep old hashed assets
+for open tabs. The GO updater accepts the nginx root as its site argument.
+For first setup, provision the origin certificate separately, install
+`scripts/hosted-web6.conf` under /etc/nginx/conf.d, run `nginx -t`, and reload
+nginx only after a successful check. Static updates need no reload.
+Verify both hostnames with origin CA trust and SNI, including the mobile and
+desktop redirects, query strings, config, JS and WASM. DNS is separate.
+To withdraw these new virtual hosts remove only their configuration from
+conf.d, test and reload nginx. The other two origins use OpenLiteSpeed.
