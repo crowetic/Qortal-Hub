@@ -237,6 +237,18 @@ test(
         /session closed 1008: client_in_use/
       );
       const [a, b] = clients;
+      const status = await a.rpc('transport:status');
+      assert.equal(status.running, true);
+      assert.ok(Number.isSafeInteger(status.p2pActiveOverlayPeers));
+      for (const [field, raw] of [
+        ['p2pOutboundOverlayPeers', 'overlayLinksOutboundConnected'],
+        ['p2pInboundOverlayPeers', 'overlayLinksInboundConnected'],
+        ['p2pReceivingOverlayPeers', 'overlayLinksReceivingConnected'],
+        ['p2pReceivingOverlayPeersStableMs', 'overlayLinksReceivingStableMs'],
+      ]) {
+        assert.ok(Number.isFinite(status[field]));
+        assert.equal(status[field], status[raw]);
+      }
       // The same public Q-App API reaches an actual Python Reticulum backend.
       // Its echo protocol is deliberately transport-only: app authentication and
       // durable mutation acknowledgements belong to the application backend.

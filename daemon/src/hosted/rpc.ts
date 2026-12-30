@@ -34,11 +34,39 @@ export async function invokeHosted(
     return {
       publicKeyBase64: await worker.bridge.getLocalIdentityPublicKeyBase64(),
     };
-  if (channel === 'transport:status')
+  if (channel === 'transport:status') {
+    const running = worker.bridge.getState() === 'ready';
+    const snapshot = worker.bridge.getConnectivitySnapshot();
+    const activePeers = new Set<string>();
+    if (running) {
+      const local = worker.bridge
+        .getLocalDestinationHash()
+        ?.trim()
+        .toLowerCase();
+      for (const link of worker.bridge.getOverlayLinkSnapshots()) {
+        const peer = link.peerPresenceHash.trim().toLowerCase();
+        if (peer && peer !== local) activePeers.add(peer);
+      }
+    }
+    // Browser health and call checks use the desktop status field names.
     return {
-      running: worker.bridge.getState() === 'ready',
-      ...worker.bridge.getConnectivitySnapshot(),
+      ...snapshot,
+      running,
+      p2pActiveOverlayPeers: activePeers.size,
+      p2pOutboundOverlayPeers: running
+        ? (snapshot.overlayLinksOutboundConnected ?? 0)
+        : 0,
+      p2pInboundOverlayPeers: running
+        ? (snapshot.overlayLinksInboundConnected ?? 0)
+        : 0,
+      p2pReceivingOverlayPeers: running
+        ? (snapshot.overlayLinksReceivingConnected ?? 0)
+        : 0,
+      p2pReceivingOverlayPeersStableMs: running
+        ? (snapshot.overlayLinksReceivingStableMs ?? 0)
+        : 0,
     };
+  }
   if (entry) {
     entry.params.forEach((key, i) => {
       if (ownParameters.has(key) && args[i] != null) own(args[i]);
