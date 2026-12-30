@@ -2216,6 +2216,10 @@ const RETICULUM_CHAT_OPTIONAL_PROTOCOL_FEATURES =
     'am1',
   ]);
 const RETICULUM_CHAT_MAX_FEED_PAGE_EVENTS = 100;
+const HISTORY_END_CURSOR: ReticulumChatFeedCursor = {
+  eventId: 'history-end',
+  feedTimestamp: Number.MAX_SAFE_INTEGER,
+};
 const RETICULUM_CHAT_SEARCH_NETWORK_WAIT_MS = 2_000;
 const RETICULUM_CHAT_SEARCH_NETWORK_POLL_MS = 200;
 const RETICULUM_CHAT_EVENT_PAGE_IMPORT_YIELD_EVERY = 20;
@@ -25774,7 +25778,12 @@ export class ReticulumChatManager extends EventEmitter {
       channelId === RETICULUM_CHAT_ALL_CHANNELS_ID
         ? RETICULUM_CHAT_ALL_CHANNELS_ID
         : normalizeReticulumChatChannelId(channelId);
-    const cursorWire = this.cursorToWire(cursor);
+    // Older peers infer direction from the presence of a before cursor.
+    // Supply an upper bound only on the wire, leaving local dedupe and
+    // continuation keys independent of this initial-page marker.
+    const cursorWire = this.cursorToWire(
+      cursor ?? (direction === 'before' ? HISTORY_END_CURSOR : null)
+    );
     const timestamp = this.now();
     const signed = await this.signLocalFields({
       groupId,
@@ -41677,7 +41686,12 @@ export class ReticulumChatManager extends EventEmitter {
       return;
     }
     if (this.isClosed || generation !== this.historyPageServeGeneration) return;
-    const before = this.cursorFromWire(request.before);
+    // A peer with no local events can request the latest page without
+    // naming a cursor. Select the newest events as well as matching its
+    // signed direction, rather than returning the oldest page as "after".
+    const before =
+      this.cursorFromWire(request.before) ??
+      (request.d === 'before' && !request.after ? HISTORY_END_CURSOR : null);
     const after = before ? null : this.cursorFromWire(request.after);
     const includeBeforeCursor = before != null && request.inc === 1;
     const limit = this.normalizeFeedLimit(request.limit);

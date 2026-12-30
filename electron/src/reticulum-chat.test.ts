@@ -13130,7 +13130,9 @@ describe('reticulum chat manager', () => {
     manager.close();
   });
 
-  it('serves a linked history page request with cached group events', async () => {
+  async function checkNewestHistoryPage(
+    mode: 'explicit' | 'absent' | 'initial'
+  ) {
     const sentResources: Array<Record<string, unknown>> = [];
     const authorizations: Array<Record<string, unknown>> = [];
     const rejections: Array<Record<string, unknown>> = [];
@@ -13161,6 +13163,7 @@ describe('reticulum chat manager', () => {
       dbPath: tempDbPath(),
       bridge: bridge as any,
       now: () => 100_000,
+      signLocalFields: createReticulumChatTestSigner(),
       validateGroupMember: async () => true,
     });
     manager.setLocalGroupMemberships([999]);
@@ -13176,16 +13179,33 @@ describe('reticulum chat manager', () => {
       expect((manager as any).db.insertEvent(event, true)).toBe(true);
     }
     const latest = events[events.length - 1];
-    const request = signedHistoryPageRequestWire({
-      groupId: 69,
-      channelId: '*',
-      direction: 'before',
-      cursor: { id: latest.eventId, ts: latest.timestamp },
-      includeCursor: true,
-      limit: 100,
-      timestamp: 100_000,
-    });
+    const request =
+      mode === 'initial'
+        ? await (manager as any).buildSignedHistoryPageRequest(
+            69,
+            '*',
+            null,
+            'before',
+            false
+          )
+        : signedHistoryPageRequestWire({
+            groupId: 69,
+            channelId: '*',
+            direction: 'before',
+            cursor:
+              mode === 'explicit'
+                ? { id: latest.eventId, ts: latest.timestamp }
+                : undefined,
+            includeCursor: mode === 'explicit',
+            limit: 100,
+            timestamp: 100_000,
+          });
 
+    // Older providers infer direction solely from the cursor.
+    if (mode === 'initial') {
+      expect(request.before.ts).toBeGreaterThan(latest.timestamp);
+      expect(request.after).toBeUndefined();
+    }
     manager.handleResourceEvent({
       status: 'auth',
       linkId: 'history-link-1',
@@ -13240,7 +13260,12 @@ describe('reticulum chat manager', () => {
     expect(page.events[0].eventId).toBe('linked-history-006');
     expect(page.events[99].eventId).toBe('linked-history-105');
     manager.close();
-  });
+  }
+
+  it.each(['explicit', 'absent', 'initial'] as const)(
+    'serves the newest linked history page with an %s cursor',
+    checkNewestHistoryPage
+  );
 
   it('bounds and coalesces authenticated history work per requester', async () => {
     const authorizations: Array<Record<string, unknown>> = [];
