@@ -1,5 +1,6 @@
 // The iframe has a group selector, not Electron window chrome.
 export const appHeighOffset = 50;
+export const appHeighOffsetNow = () => appHeighOffset;
 export const appHeighOffsetPx = '50px';
 export const appChromeOffset = 50;
 export const appChromeOffsetPx = '50px';

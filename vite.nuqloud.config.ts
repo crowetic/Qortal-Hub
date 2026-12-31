@@ -35,7 +35,7 @@ export default defineConfig({
           if (candidate === resolve(root, name))
             return resolve(root, replacement);
       },
-      async closeBundle() {
+      async writeBundle() {
         await rename(
           resolve(root, 'daemon/dist/nuqloud-ui/nuqloud.html'),
           resolve(root, 'daemon/dist/nuqloud-ui/index.html')
