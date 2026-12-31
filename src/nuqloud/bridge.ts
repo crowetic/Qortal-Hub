@@ -31,6 +31,7 @@ let directEnabled = false;
 const directMethods = new Set([
   'getDirectAuthorStreamId',
   'getDirectHistory',
+  'getDirectE2eState',
   'getDirectSummaries',
   'markDirectRead',
   'getDirectExpiryPreference',

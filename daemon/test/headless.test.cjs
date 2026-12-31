@@ -425,6 +425,20 @@ test(
         targetEventId: null,
         replyToEventId: null,
       };
+      const dmState = await dmRpc(wallets[0], 'getDirectE2eState', [
+        wallets[0].address0,
+        wallets[1].address0,
+      ]);
+      assert.equal(dmState.success, true);
+      assert.equal(dmState.conversationId, dmFields.conversationId);
+      assert.equal(dmState.encrypted, false);
+      assert.deepEqual(dmState.streams, []);
+      await assert.rejects(
+        dmRpc(wallets[0], 'getDirectE2eState', [
+          wallets[1].address0,
+          wallets[0].address0,
+        ])
+      );
       const dmSigned = await sharedRequest('SIGN_HUB_DIRECT_EVENT', {
         event: dmFields,
       });

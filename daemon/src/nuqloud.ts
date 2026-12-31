@@ -52,6 +52,7 @@ const directMethods = new Set([
   'clearSilence',
   'getDirectAuthorStreamId',
   'getDirectHistory',
+  'getDirectE2eState',
   'getDirectSummaries',
   'markDirectRead',
   'getDirectExpiryPreference',
@@ -227,6 +228,15 @@ export function nuqloudAccount(
         } else {
           if (args[0] !== worker.principal.address)
             throw new HubApiError(403, 'hub_account_mismatch');
+          if (method === 'getDirectE2eState') {
+            if (args.length !== 2 || typeof args[1] !== 'string')
+              throw new HubApiError(400, 'invalid_chat_request');
+            const state = worker.manager.getDirectE2eState(args[0], args[1]);
+            if (!state) throw new HubApiError(400, 'invalid_conversation');
+            if (Buffer.byteLength(JSON.stringify(state)) > 2800000)
+              throw new HubApiError(413, 'chat_response_too_large');
+            return { ...state, success: true };
+          }
           if (method === 'getDirectHistory')
             args[2] = Math.min(200, Math.max(1, Number(args[2]) || 100));
         }
