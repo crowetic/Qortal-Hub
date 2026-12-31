@@ -1,12 +1,46 @@
 # Signed macOS universal release candidate
 
 The manual **macOS signed universal release candidate** workflow builds native
-Intel and Apple Silicon payloads on GitHub-hosted Macs, assembles a universal
+Intel and Apple Silicon payloads on GitHub-hosted Macs by default, assembles a universal
 app, signs it, submits it to Apple for notarization, validates the app, and
 uploads a DMG, ZIP, checksums, source receipt, and updater metadata as workflow
 artifacts. It does not create a GitHub Release or publish or deploy anything.
 This workflow is unverified until an actual signing run and device testing pass.
 The current Electron version requires macOS 13 or later.
+
+## Select a runner
+
+On the Actions tab select **macOS signed universal release candidate** and
+**Run workflow**. Keep the trusted ref on `develop` for the fork test.
+
+| ARM backend | Effect |
+| --- | --- |
+| `github` | Existing hosted build, packaging and tests. No Monsta runner required. |
+| `monsta-check` | Validate on Ubuntu, then compile and run a universal probe on Monsta. No signing environment, Hub checkout on Monsta or release artifacts. |
+| `monsta` | Require the probe to pass, then use Monsta for ARM64 native build, packaging and ARM64 smoke test. Intel build and smoke test stay on GitHub. |
+
+The Monsta choices are restricted to dispatch by the owner of
+`crowetic/Qortal-Hub`. Re-run as the same owner. Select `github` on a new
+dispatch to revert. GitHub queues jobs when the requested runner is offline.
+Cancel a queued run before starting another signed candidate.
+
+**Before connecting a runner**, review [GitHub's self-hosted runner guidance](https://docs.github.com/en/actions/reference/security/secure-use#hardening-for-self-hosted-runners).
+The owner check applies only to this workflow. Labels and manual dispatch do
+not prevent another workflow in a public repository from using the runner.
+Keep persistent private builders disconnected from public repositories.
+Use isolated disposable workers with restricted network access and a clean
+image for each job, or move control to a trusted private repository with its
+own permissions and reviewed source pin. A private controller needs its own
+workflow configured for that repository. Never register the owner's personal
+login or share an admin token with a worker.
+
+For the direct route, jobs require the labels `self-hosted`, `macOS`, `ARM64`
+and `monsta`. Provide a dedicated non-root account, Apple developer tools,
+CMake and Ninja on PATH. Check Node 22, Python 3.12 and the project's Go
+toolchain can be provisioned by the pinned setup actions. The probe checks
+basic compiler and packaging tools only. Verify the runner is online and
+run `monsta-check` before enabling signing. The emulated ARM jobs allow six
+hours for each build and one hour for the smoke test. No jobs publish.
 
 ## One-time GitHub setup
 

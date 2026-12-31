@@ -1,9 +1,19 @@
 name: macOS signed universal release candidate
-run-name: macOS universal candidate ${{ github.sha }}
+run-name: macOS universal ${{ inputs.arm_backend || 'github' }} ${{ github.sha }}
 
 # Manual candidate only: no GitHub Release, deployment, or automatic publishing.
 on:
   workflow_dispatch:
+    inputs:
+      arm_backend:
+        description: ARM64 build, packaging and smoke test runner (monsta-check runs diagnostics only)
+        type: choice
+        required: true
+        default: github
+        options:
+          - github
+          - monsta-check
+          - monsta
 
 permissions:
   contents: read
@@ -18,6 +28,17 @@ jobs:
     if: github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
     steps:
+      - name: Restrict Monsta dispatch to the fork owner
+        if: inputs.arm_backend != 'github'
+        env:
+          ACTOR: ${{ github.actor }}
+          STARTED_BY: ${{ github.triggering_actor }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = crowetic/Qortal-Hub
+          test "$ACTOR" = crowetic
+          test "$STARTED_BY" = crowetic
+          test "$GITHUB_EVENT_NAME" = workflow_dispatch
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
@@ -31,9 +52,47 @@ jobs:
           python3 -m unittest electron/scripts/test_reticulum_build_phases.py
           bash -n electron/scripts/macos-ci-keychain.sh electron/scripts/macos-ci-verify-signature.sh
 
-  native:
-    if: github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/master'
+  monsta-check:
     needs: validate
+    if: >-
+      github.triggering_actor == 'crowetic' &&
+      (inputs.arm_backend == 'monsta-check' || inputs.arm_backend == 'monsta')
+    runs-on: [self-hosted, macOS, ARM64, monsta]
+    timeout-minutes: 30
+    permissions: {}
+    steps:
+      - &check-monsta
+        name: Require a dedicated ARM64 Mac runner account
+        if: runner.environment == 'self-hosted'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -s)" = Darwin
+          test "$(uname -m)" = arm64
+          test "$(id -u)" != 0
+          test "$(id -un)" != crowetic
+      - name: Verify the build host without checkout or signing credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          sw_vers
+          xcrun --show-sdk-version
+          for tool in clang codesign notarytool stapler; do xcrun --find "$tool"; done
+          cmake --version
+          ninja --version
+          work=$(mktemp -d "$RUNNER_TEMP/monsta.XXXXXXXX")
+          trap 'rm -f "$work/probe"; rmdir "$work"' EXIT
+          echo 'int main(void) { return 0; }' | clang -x c - -arch arm64 -arch x86_64 -o "$work/probe"
+          lipo -archs "$work/probe" | grep -w arm64
+          lipo -archs "$work/probe" | grep -w x86_64
+          "$work/probe"
+
+  native:
+    needs: [validate, monsta-check]
+    if: >-
+      !cancelled() && needs.validate.result == 'success' &&
+      ((inputs.arm_backend == 'github' && needs.monsta-check.result == 'skipped') ||
+       (inputs.arm_backend == 'monsta' && github.triggering_actor == 'crowetic' && needs.monsta-check.result == 'success'))
     environment: macos-release
     strategy:
       fail-fast: false
@@ -43,9 +102,10 @@ jobs:
             runner: macos-15-intel
           - arch: arm64
             runner: macos-15
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 180
+    runs-on: ${{ inputs.arm_backend == 'monsta' && matrix.arch == 'arm64' && fromJSON('["self-hosted","macOS","ARM64","monsta"]') || matrix.runner }}
+    timeout-minutes: ${{ inputs.arm_backend == 'monsta' && matrix.arch == 'arm64' && 360 || 180 }}
     steps:
+      - *check-monsta
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
@@ -143,10 +203,14 @@ jobs:
 
   package:
     needs: native
+    if: >-
+      !cancelled() && needs.native.result == 'success' &&
+      (inputs.arm_backend == 'github' || (inputs.arm_backend == 'monsta' && github.triggering_actor == 'crowetic'))
     environment: macos-release
-    runs-on: macos-15
-    timeout-minutes: 180
+    runs-on: ${{ inputs.arm_backend == 'monsta' && fromJSON('["self-hosted","macOS","ARM64","monsta"]') || 'macos-15' }}
+    timeout-minutes: ${{ inputs.arm_backend == 'monsta' && 360 || 180 }}
     steps:
+      - *check-monsta
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
@@ -249,6 +313,9 @@ jobs:
 
   smoke:
     needs: package
+    if: >-
+      !cancelled() && needs.package.result == 'success' &&
+      (inputs.arm_backend == 'github' || (inputs.arm_backend == 'monsta' && github.triggering_actor == 'crowetic'))
     strategy:
       fail-fast: false
       matrix:
@@ -257,9 +324,10 @@ jobs:
             runner: macos-15-intel
           - arch: arm64
             runner: macos-15
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 20
+    runs-on: ${{ inputs.arm_backend == 'monsta' && matrix.arch == 'arm64' && fromJSON('["self-hosted","macOS","ARM64","monsta"]') || matrix.runner }}
+    timeout-minutes: ${{ inputs.arm_backend == 'monsta' && matrix.arch == 'arm64' && 60 || 20 }}
     steps:
+      - *check-monsta
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: macos-universal-staging-${{ github.sha }}
@@ -293,6 +361,7 @@ jobs:
 
   candidate:
     needs: [package, smoke]
+    if: "!cancelled() && needs.package.result == 'success' && needs.smoke.result == 'success'"
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
