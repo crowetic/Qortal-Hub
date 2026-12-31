@@ -1,3 +1,4 @@
+import { ChatRecovery } from './chat-recovery';
 import { createHash, randomBytes } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
@@ -198,6 +199,7 @@ export class AccountWorker {
   private members = new Map<number, { at: number; entries: any[] }>();
   private membershipPending?: Promise<void>;
   private closing?: Promise<void>;
+  private readonly recovery: ChatRecovery;
   private syncing = false;
   private syncAgain = false;
   private constructor(
@@ -260,6 +262,7 @@ export class AccountWorker {
       hasGoodOverlayHealth: () =>
         this.presence.getReticulumVerifiedTransportPeers().length > 0,
     });
+    this.recovery = new ChatRecovery(this.manager);
     this.runtime = new HubApiRuntime(
       this.manager,
       principal.address,
@@ -320,17 +323,22 @@ export class AccountWorker {
           );
       },
       onDegraded: () => {
+        this.recovery.reset();
         this.presence.setLocalReticulumDestinationHash(null);
         this.presence.invalidateTransportRoutes('reticulum');
       },
     });
-    for (const event of [
-      'reticulum-overlay-changed',
-      'reticulum-account-endpoints-changed',
-    ])
-      this.presence.on(event, () => {
-        void this.syncOverlay();
-      });
+    this.presence.on('reticulum-overlay-changed', (state) => {
+      if (!this.active) return;
+      void this.syncOverlay();
+      this.recovery.topology(state);
+    });
+    this.presence.on('reticulum-peer-verified', ({ destinationHash }) => {
+      if (this.active) this.recovery.verified(destinationHash);
+    });
+    this.presence.on('reticulum-account-endpoints-changed', () => {
+      void this.syncOverlay();
+    });
     this.presence.on(
       'reticulum-candidate-failed',
       ({ destinationHash, reason }) => {
@@ -563,6 +571,7 @@ export class AccountWorker {
   close(): Promise<void> {
     if (this.closing) return this.closing;
     this.active = false;
+    this.recovery.reset();
     this.token = '';
     for (const timer of this.timers) clearInterval(timer);
     this.unsubscribe();

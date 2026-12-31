@@ -7,3 +7,4 @@ export { HubApiRuntime } from '../../electron/src/hub-api/runtime';
 export { ReticulumResourceStore } from '../../electron/src/reticulum-resource-store';
 export { nuqloudAccount } from './nuqloud';
 export { closeNuqloudUploads } from './nuqloud-resources';
+export { ChatRecovery } from './chat-recovery';
