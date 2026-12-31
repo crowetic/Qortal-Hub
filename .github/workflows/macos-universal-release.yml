@@ -81,8 +81,10 @@ jobs:
           cmake --version
           ninja --version
           work=$(mktemp -d "$RUNNER_TEMP/monsta.XXXXXXXX")
-          trap 'rm -f "$work/probe"; rmdir "$work"' EXIT
-          echo 'int main(void) { return 0; }' | clang -x c - -arch arm64 -arch x86_64 -o "$work/probe"
+          trap 'rm -f "$work/probe" "$work/probe.c"; rmdir "$work"' EXIT
+          # Clang reads the input once per architecture. A pipe runs dry on the second pass.
+          echo 'int main(void) { return 0; }' > "$work/probe.c"
+          clang -arch arm64 -arch x86_64 "$work/probe.c" -o "$work/probe"
           lipo -archs "$work/probe" | grep -w arm64
           lipo -archs "$work/probe" | grep -w x86_64
           "$work/probe"
