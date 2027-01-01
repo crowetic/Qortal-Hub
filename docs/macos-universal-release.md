@@ -18,8 +18,9 @@ On the Actions tab select **macOS signed universal release candidate** and
 | `github` | Existing hosted build, packaging and tests. No Monsta runner required. |
 | `monsta-check` | Validate on Ubuntu, then compile and run a universal probe on Monsta. No signing environment, Hub checkout on Monsta or release artifacts. |
 | `monsta` | Require the probe to pass, then use Monsta for ARM64 native build, packaging and ARM64 smoke test. Intel build and smoke test stay on GitHub. |
+| `monsta-both` | Route both native builds and both smoke tests to Monsta. Package and notarize on ARM64. |
 
-The Monsta choices are restricted to dispatch by the owner of
+Release dispatch on the fork is restricted to the owner of
 `crowetic/Qortal-Hub`. Re-run as the same owner. Select `github` on a new
 dispatch to revert. GitHub queues jobs when the requested runner is offline.
 Cancel a queued run before starting another signed candidate.
@@ -39,7 +40,10 @@ and `monsta`. Provide a dedicated non-root account, Apple developer tools,
 CMake and Ninja on PATH. Check Node 22, Python 3.12 and the project's Go
 toolchain can be provisioned by the pinned setup actions. The probe checks
 basic compiler and packaging tools only. Verify the runner is online and
-run `monsta-check` before enabling signing. The emulated ARM jobs allow six
+run `monsta-check` before enabling signing. Intel uses the labels
+`self-hosted`, `macOS`, `X64` and `monsta-intel`. Self-hosted jobs use the
+preinstalled Node 22, Python 3.12 and Go toolchain from the dedicated
+build account. The hosted jobs continue using the setup actions. The emulated ARM jobs allow six
 hours for each build and one hour for the smoke test. No jobs publish.
 
 ## One-time GitHub setup
