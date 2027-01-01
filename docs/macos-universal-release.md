@@ -46,6 +46,21 @@ preinstalled Node 22, Python 3.12 and Go toolchain from the dedicated
 build account. The hosted jobs continue using the setup actions. The emulated ARM jobs allow six
 hours for each build and one hour for the smoke test. No jobs publish.
 
+## Reusing native FFmpeg binaries
+
+Monsta keeps the unsigned FFmpeg release binaries, source receipt and licenses
+in the dedicated build account. A cache hit checks the recipe, SDK and
+compiler key, target architecture and file hashes before restoring the files.
+It skips Meson setup and the native FFmpeg build. Developer ID signing,
+notarization and execution checks still use the normal candidate workflow.
+Only the trusted owner release jobs should write this cache. Checksums catch
+corruption within that boundary. The GitHub-hosted path builds from source.
+
+Make, Ninja and CMake already compile independent translation units in
+parallel using the guest's CPU count. Much of Autoconf configuration is
+sequential. Reusing the verified release output avoids both kinds of work.
+A first build or a recipe or toolchain change still needs a cold build.
+
 ## One-time GitHub setup
 
 Before adding any secrets, create the `macos-release` environment in the

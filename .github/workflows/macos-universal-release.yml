@@ -167,11 +167,17 @@ jobs:
           QORTAL_PYINSTALLER_PIP_PACKAGE: pyinstaller==6.17.0
         run: |
           set -euo pipefail
-          python3 -m venv "$RUNNER_TEMP/meson"
-          "$RUNNER_TEMP/meson/bin/python" -m pip install meson ninja
-          export PATH="$RUNNER_TEMP/meson/bin:$PATH"
           if [ "$ARCH" = x64 ]; then npm --prefix electron ci; fi
-          npm --prefix electron run build:ffmpeg -- --target "darwin-$ARCH" --release
+          cache=electron/scripts/macos-ci-ffmpeg-cache.mjs
+          if [ "$RUNNER_ENVIRONMENT" != self-hosted ] || ! node "$cache" restore; then
+            python3 -m venv "$RUNNER_TEMP/meson"
+            "$RUNNER_TEMP/meson/bin/python" -m pip install meson ninja
+            export PATH="$RUNNER_TEMP/meson/bin:$PATH"
+            npm --prefix electron run build:ffmpeg -- --target "darwin-$ARCH" --release
+            if [ "$RUNNER_ENVIRONMENT" = self-hosted ]; then
+              node "$cache" save || echo "::warning::FFmpeg cache could not be saved"
+            fi
+          fi
           npm --prefix electron run build:private-transport
           python3 electron/scripts/build-rnsd-frozen.py --prepare-only
       - name: Import signing identity into temporary keychain
