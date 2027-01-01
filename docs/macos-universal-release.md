@@ -59,7 +59,12 @@ corruption within that boundary. The GitHub-hosted path builds from source.
 Make, Ninja and CMake already compile independent translation units in
 parallel using the guest's CPU count. Much of Autoconf configuration is
 sequential. Reusing the verified release output avoids both kinds of work.
-A first build or a recipe or toolchain change still needs a cold build.
+A first build or a recipe or toolchain change still needs a cold build
+unless a verified compatible artifact is available. The ARM64 seed comes
+from upstream run 48145963355, which built and tested it on native Apple
+Silicon. Its original build receipt is retained. The cache accepts that
+specific payload only while the recipe differs by dav1d's Ninja job count.
+The two recipe hashes and every payload file are covered by the exception.
 
 ## One-time GitHub setup
 

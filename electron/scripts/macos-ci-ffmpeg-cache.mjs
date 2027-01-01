@@ -13,6 +13,15 @@ import { SOURCES } from './build-ffmpeg.mjs';
 import { hostTarget, isFolderCurrent, recipeOf } from './ffmpeg-release.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
+// Keep already-verified Intel entries when adding compatible ARM64 inputs.
+const CACHE_FORMAT = '7eda6acf19825b1fd459fa1fc909a1afc5b9a2e3a6a2053d9feb08727c3893a1';
+// Qortal/Qortal-Hub Actions run 48145963355 built and tested this artifact.
+// The only recipe delta is an explicit dav1d Ninja parallel-jobs flag.
+const testedArmArchive = {
+  oldRecipe: 'f49654f54001dab04b9ae2bf288bc64f0ea9fc3ef51aa2d60528e1d641b852d4',
+  currentRecipe: 'b48b2be6cb1f0777fdd5c8c5c1dab253a51a58dd6d186df0108fb3db95838b7b',
+  payloadDigest: '856a69b4d342328736ae45947c74bcd90a564f94afd71f752d766210f41ae5af',
+};
 const programs = ['ffmpeg', 'ffprobe'];
 const files = [
   ...programs,
@@ -31,7 +40,14 @@ const tool = (file, args) =>
   execFileSync(file, args, { encoding: 'utf8', timeout: 180_000 }).trim();
 
 export function verifyPayload(dir, target, recipe, checkProgram) {
-  if (!fs.lstatSync(dir).isDirectory() || !isFolderCurrent(dir, target, recipe, { release: true })) {
+  if (!fs.lstatSync(dir).isDirectory()) {
+    throw new Error('Expected a regular FFmpeg release directory');
+  }
+  const info = JSON.parse(fs.readFileSync(path.join(dir, 'BUILD_INFO.json'), 'utf8'));
+  const imported = target === 'darwin-arm64' &&
+    recipe === testedArmArchive.currentRecipe && info.recipe === testedArmArchive.oldRecipe;
+  const expectedRecipe = imported ? testedArmArchive.oldRecipe : recipe;
+  if (!isFolderCurrent(dir, target, expectedRecipe, { release: true })) {
     throw new Error('FFmpeg output is missing or uses a different release recipe');
   }
   const checksums = Object.fromEntries(files.map((file) => {
@@ -41,7 +57,9 @@ export function verifyPayload(dir, target, recipe, checkProgram) {
     }
     return [file, sha256(fs.readFileSync(source))];
   }));
-  const info = JSON.parse(fs.readFileSync(path.join(dir, 'BUILD_INFO.json'), 'utf8'));
+  if (imported && sha256(JSON.stringify(checksums)) !== testedArmArchive.payloadDigest) {
+    throw new Error('FFmpeg archive differs from the tested upstream ARM64 payload');
+  }
   for (const [name, source] of Object.entries(SOURCES)) {
     if (info.sources?.[name]?.sha256 !== source.sha256) {
       throw new Error(`FFmpeg source checksum differs for ${name}`);
@@ -61,7 +79,7 @@ function main(mode) {
   const key = sha256(JSON.stringify([
     recipe,
     sha256(fs.readFileSync(path.join(here, 'ffmpeg-release.mjs'))),
-    sha256(fs.readFileSync(fileURLToPath(import.meta.url))),
+    CACHE_FORMAT,
     tool('/usr/bin/xcrun', ['--show-sdk-version']),
     tool('/usr/bin/xcrun', ['clang', '--version']),
   ]));
