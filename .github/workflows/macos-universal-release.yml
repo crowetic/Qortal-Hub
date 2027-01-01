@@ -57,7 +57,7 @@ jobs:
     needs: validate
     if: >-
       github.triggering_actor == 'crowetic' &&
-      (inputs.arm_backend == 'monsta-check' || inputs.arm_backend == 'monsta' || inputs.arm_backend == 'monsta-both')
+      (inputs.arm_backend == 'monsta-check' || inputs.arm_backend == 'monsta')
     runs-on: [self-hosted, macOS, ARM64, monsta]
     timeout-minutes: 30
     permissions: {}
@@ -98,8 +98,8 @@ jobs:
     needs: [validate, monsta-check]
     if: >-
       !cancelled() && needs.validate.result == 'success' &&
-      ((inputs.arm_backend == 'github' && needs.monsta-check.result == 'skipped') ||
-       ((inputs.arm_backend == 'monsta' || inputs.arm_backend == 'monsta-both') && github.triggering_actor == 'crowetic' && needs.monsta-check.result == 'success'))
+      (((inputs.arm_backend == 'github' || (inputs.arm_backend == 'monsta-both' && github.triggering_actor == 'crowetic')) && needs.monsta-check.result == 'skipped') ||
+       (inputs.arm_backend == 'monsta' && github.triggering_actor == 'crowetic' && needs.monsta-check.result == 'success'))
     environment: macos-release
     strategy:
       fail-fast: false
@@ -144,6 +144,21 @@ jobs:
           done
           test "$(node -p 'process.arch')" = "$ARCH"
           python3 -c 'import platform,sys; a={"x64":"x86_64","arm64":"arm64"}[sys.argv[1]]; assert platform.machine() == a' "$ARCH"
+      - name: Verify Monsta Developer ID signing before the native build
+        if: runner.environment == 'self-hosted'
+        env:
+          MACOS_SIGNING_IDENTITY: ${{ vars.MACOS_SIGNING_IDENTITY }}
+          MACOS_CERTIFICATE_BASE64: ${{ secrets.MACOS_CERTIFICATE_BASE64 }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          directory=$(mktemp -d "$RUNNER_TEMP/signing-probe.XXXXXXXX")
+          trap 'bash electron/scripts/macos-ci-keychain.sh delete; rm -f "$directory/probe" "$directory/probe.c"; rmdir "$directory"' EXIT
+          bash electron/scripts/macos-ci-keychain.sh create
+          echo 'int main(void) { return 0; }' > "$directory/probe.c"
+          clang "$directory/probe.c" -o "$directory/probe"
+          codesign --force --timestamp --sign "$MACOS_SIGNING_IDENTITY" --keychain "$RUNNER_TEMP/qortal-release.keychain-db" "$directory/probe"
+          codesign --verify --strict "$directory/probe"
       - name: Prepare build tools and native payloads
         env:
           ARCH: ${{ matrix.arch }}
