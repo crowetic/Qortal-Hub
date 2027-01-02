@@ -46,6 +46,22 @@ preinstalled Node 22, Python 3.12 and Go toolchain from the dedicated
 build account. The hosted jobs continue using the setup actions. The emulated ARM jobs allow six
 hours for each build and one hour for the smoke test. No jobs publish.
 
+## Shared application build
+
+A GitHub-hosted Linux job builds the web renderer, Capacitor Electron assets,
+wallet bundle, desktop TypeScript and preload JavaScript once. Its artifact
+contains the generated app and JavaScript only. The Mac packaging job
+checks the commit and archive checksum before restoring it. Both native jobs
+still compile or restore their own FFmpeg and build their Go and Reticulum
+executables. Mac dependencies are installed during packaging, and
+Electron Builder prepares each architecture before merging and signing.
+
+The candidate is released to Actions artifacts after its executable,
+Electron Framework and native payloads pass architecture checks, and both
+Mac jobs pass signature verification, notarization ticket validation,
+Gatekeeper assessment and the Electron, SQLite and Sharp smoke test.
+Test the downloaded app on both Mac architectures for GUI behavior.
+
 ## Reusing native FFmpeg binaries
 
 Monsta keeps the unsigned FFmpeg release binaries, source receipt and licenses

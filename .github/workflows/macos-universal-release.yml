@@ -53,6 +53,39 @@ jobs:
           python3 -m unittest electron/scripts/test_reticulum_build_phases.py
           bash -n electron/scripts/macos-ci-keychain.sh electron/scripts/macos-ci-verify-signature.sh
 
+  shared-app:
+    needs: validate
+    if: inputs.arm_backend != 'monsta-check'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            electron/package-lock.json
+      - name: Build the shared renderer and Electron JavaScript
+        run: bash electron/scripts/build-macos-shared-app.sh
+      - name: Archive the shared app with a source receipt
+        run: |
+          set -euo pipefail
+          stage="$RUNNER_TEMP/shared-app"
+          mkdir "$stage"
+          printf '%s\n' "$GITHUB_SHA" > "$stage/source"
+          tar -czf "$stage/app.tar.gz" -C electron app build
+          (cd "$stage" && sha256sum app.tar.gz > SHA256SUMS)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: mac-shared-app-${{ github.sha }}
+          path: ${{ runner.temp }}/shared-app/
+          retention-days: 1
+          if-no-files-found: error
+
   monsta-check:
     needs: validate
     if: >-
@@ -231,9 +264,9 @@ jobs:
           if-no-files-found: error
 
   package:
-    needs: native
+    needs: [native, shared-app]
     if: >-
-      !cancelled() && needs.native.result == 'success' &&
+      !cancelled() && needs.native.result == 'success' && needs.shared-app.result == 'success' &&
       (inputs.arm_backend == 'github' || ((inputs.arm_backend == 'monsta' || inputs.arm_backend == 'monsta-both') && github.triggering_actor == 'crowetic'))
     environment: macos-release
     runs-on: ${{ (inputs.arm_backend == 'monsta' || inputs.arm_backend == 'monsta-both') && fromJSON('["self-hosted","macOS","ARM64","monsta"]') || 'macos-15' }}
@@ -269,17 +302,28 @@ jobs:
               test -s "$file"; lipo "$file" -verify_arch "$mach_arch"
             done
           done
-      - name: Install dependencies and build application
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: mac-shared-app-${{ github.sha }}
+          path: ${{ runner.temp }}/shared-app
+      - name: Install macOS dependencies and restore the shared app
         run: |
           set -euo pipefail
           test ! -e electron/electron-builder.env
-          npm ci
-          npm --prefix electron ci
+          stage="$RUNNER_TEMP/shared-app"
+          printf '%s\n' "$GITHUB_SHA" | cmp - "$stage/source"
+          (cd "$stage" && shasum -a 256 -c SHA256SUMS)
+          npm --prefix electron ci --no-audit --no-fund
           tar -C electron -xzf "$RUNNER_TEMP/native/mac-native-x64-$GITHUB_SHA/optional.tar.gz"
           npm --prefix electron exec --no -- install-electron
-          npm run build
-          npm exec --no -- cap sync @capacitor-community/electron
-          npm --prefix electron run build
+          for dir in electron/app electron/build; do
+            test ! -e "$dir"
+            test ! -L "$dir"
+          done
+          tar -xzf "$stage/app.tar.gz" -C electron
+          test -s electron/app/index.html
+          test ! -e electron/app/hub-config.json
+          test -s electron/build/src/index.js
       - name: Import signing identity into temporary keychain
         env:
           MACOS_SIGNING_IDENTITY: ${{ vars.MACOS_SIGNING_IDENTITY }}
@@ -310,8 +354,10 @@ jobs:
           out=electron/dist/macos-universal-release
           app="$out/mac-universal/Qortal Hub.app"
           test -d "$app"
-          lipo "$app/Contents/MacOS/Qortal Hub" -verify_arch x86_64 arm64
-          lipo "$app/Contents/Frameworks/Electron Framework.framework/Versions/A/Electron Framework" -verify_arch x86_64 arm64
+          for binary in "$app/Contents/MacOS/Qortal Hub" "$app/Contents/Frameworks/Electron Framework.framework/Versions/A/Electron Framework"; do
+            slices=$(lipo -archs "$binary")
+            test "$slices" = "x86_64 arm64" || test "$slices" = "arm64 x86_64"
+          done
           for arch in x64 arm64; do
             mach_arch="$arch"; if [ "$arch" = x64 ]; then mach_arch=x86_64; fi
             for file in "$app/Contents/Resources/reticulum/darwin-$arch/rnsd" "$app/Contents/Resources/reticulum/darwin-$arch/presence_bridge" "$app/Contents/Resources/ffmpeg/darwin-$arch/ffmpeg" "$app/Contents/Resources/ffmpeg/darwin-$arch/ffprobe" "$app/Contents/Resources/private-transport/darwin-$arch/qortal-private-transport"; do
@@ -323,7 +369,7 @@ jobs:
           bash electron/scripts/macos-ci-verify-signature.sh "$app"
           xcrun stapler validate "$app"
           spctl --assess --type execute --verbose "$app"
-          test -s "$out/Qortal-Hub-Setup-macOS.dmg"
+          bash electron/scripts/macos-ci-verify-signature.sh "$out/Qortal-Hub-Setup-macOS.dmg"
           test -s "$out/Qortal-Hub-Setup-macOS.zip"
           test -s "$out/latest-mac.yml"
           (cd "$out" && shasum -a 256 Qortal-Hub-Setup-macOS.dmg Qortal-Hub-Setup-macOS.zip latest-mac.yml > SHA256SUMS)
@@ -375,6 +421,7 @@ jobs:
           test -d "$app"
           codesign --verify --deep --strict "$app"
           xcrun stapler validate "$app"
+          spctl --assess --type execute --verbose "$app"
           ELECTRON_RUN_AS_NODE=1 "$app/Contents/MacOS/Qortal Hub" -e '
             const { createRequire } = require("node:module");
             const appRequire = createRequire(process.resourcesPath + "/app.asar/package.json");
